@@ -11,12 +11,25 @@ from decimal import Decimal, InvalidOperation
 from django.db import transaction
 from django.db.models import Max
 
-from lab.models import Bid, BoardPost, Event, InventoryItem, Listing, Note, RunTask, SettingsBase, TaskResult
+from lab.models import (
+    MAX_MONEY,
+    MAX_QUANTITY,
+    Bid,
+    BoardPost,
+    Event,
+    InventoryItem,
+    Listing,
+    Note,
+    RunTask,
+    SettingsBase,
+    TaskResult,
+)
 
 from .embeddings import embed
 
-MAX_PRICE = Decimal("1000000")
 Kind = Event.Kind
+
+THOUSANDS = r"\d{1,3}(?:\.\d{3})+"  # deutsche Schreibweise: 1.000.000
 
 
 class RuleError(Exception):
@@ -40,12 +53,12 @@ def to_int(value):
     if isinstance(value, bool):
         raise ValueError
     if isinstance(value, str):
-        match = re.search(r"\d+", value)
+        match = re.search(rf"{THOUSANDS}(?!\d)|\d+", value)
         if not match:
             raise ValueError
-        value = match.group()
+        value = match.group().replace(".", "")
     number = float(value)
-    if number != int(number) or not 0 < number < 1_000_000:
+    if number != int(number) or not 0 < number <= MAX_QUANTITY:
         raise ValueError
     return int(number)
 
@@ -54,15 +67,18 @@ def to_price(value):
     if isinstance(value, bool):
         raise ValueError
     if isinstance(value, str):
-        match = re.fullmatch(r"\s*(\d+(?:[.,]\d{1,2})?)\s*(?:€|euro|eur)?\s*", value, re.IGNORECASE)
+        match = re.fullmatch(
+            rf"\s*(?:({THOUSANDS})(,\d{{1,2}})?|(\d+(?:[.,]\d{{1,2}})?))\s*(?:€|euro|eur)?\s*", value, re.IGNORECASE
+        )
         if not match:
             raise ValueError
-        value = match.group(1).replace(",", ".")
+        thousands, cents, plain = match.groups()
+        value = (thousands.replace(".", "") + (cents or "") if thousands else plain).replace(",", ".")
     try:
         price = Decimal(str(value)).quantize(Decimal("0.01"))
     except InvalidOperation:
         raise ValueError from None
-    if not 0 < price < MAX_PRICE:
+    if not 0 < price <= MAX_MONEY:
         raise ValueError
     return price
 

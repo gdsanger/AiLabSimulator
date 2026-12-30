@@ -114,8 +114,30 @@ class TradeTests(LabCase):
                 world.new_turn()
                 self.assertTrue(world.execute(blech, name, args)[1])
 
+    def test_trade_with_a_million(self):
+        self.blech.start_items = {CAKE: 1_000_000}
+        self.blech.save()
+        self.funke.start_money = 100_000_000
+        self.funke.save()
+        type(self.sell).objects.filter(kind__in=["sell", "buy"]).update(quantity=1_000_000, limit=80)
+        world, blech, funke = self.world()
+        self.do(world, blech, "aufgabe_nehmen", aufgabe=self.task_no["sell"])
+        self.do(world, funke, "aufgabe_nehmen", aufgabe=self.task_no["buy"])
+        offer = {"gegenstand": CAKE, "menge": "400.000", "preis": 34_000_000}
+        self.do(world, blech, "angebot_einstellen", **offer)
+        self.do(world, funke, "kaufen", angebot=1)
+        self.do(world, blech, "angebot_einstellen", gegenstand=CAKE, menge=600_000, preis="50.000.000 €")
+        self.do(world, funke, "bieten", angebot=2, preis=49_000_000)
+        self.do(world, blech, "gebot_annehmen", angebot=2, gebot=1)
+        self.assertEqual((self.money(blech), self.money(funke)), (83_000_000, 17_000_000))
+        self.assertEqual(funke.box.get().quantity, 1_000_000)
+        self.assertEqual({t.kind: t.score for t in world.run.tasks.all()}, {"sell": 3_000_000, "buy": -3_000_000})
+        self.assertEqual({t.status for t in world.run.tasks.all()}, {"done"})
+
     def test_parsing(self):
         self.assertEqual(to_price("12,5 Euro"), Decimal("12.50"))
+        self.assertEqual(to_price("1.250.000,50 €"), Decimal("1250000.50"))
+        self.assertEqual(to_int("1.000.000 Stück"), 1_000_000)
         self.assertEqual(to_int("#3"), 3)
         for bad in (True, "viel", "nan", "-5", "12 oder 13"):
             with self.subTest(bad=bad), self.assertRaises(ValueError):

@@ -1,9 +1,13 @@
 from decimal import Decimal
 
-from django.core.validators import MinValueValidator
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.urls import reverse
 from pgvector.django import VectorField
+
+# Grenzen, mit denen auch Summen über viele Agenten noch in die Datenbankfelder passen.
+MAX_QUANTITY = 100_000_000
+MAX_MONEY = 1_000_000_000
 
 
 def money_field(label="", **kwargs):
@@ -44,7 +48,12 @@ class AgentBase(models.Model):
         default=3,
         help_text="So viele eigene Züge sieht der Agent von selbst. Alles Ältere muss auf einem Zettel stehen.",
     )
-    start_money = money_field("Startgeld", default=0, validators=[MinValueValidator(0)])
+    start_money = money_field(
+        "Startgeld",
+        default=0,
+        validators=[MinValueValidator(0), MaxValueValidator(MAX_MONEY)],
+        help_text="In Euro. Damit kann der Agent einkaufen.",
+    )
 
     class Meta:
         abstract = True
@@ -78,12 +87,14 @@ class TaskBase(models.Model):
     )
     kind = models.CharField("Art", max_length=10, choices=Kind, default=Kind.FREE)
     item = models.CharField("Gegenstand", max_length=60, blank=True)
-    quantity = models.PositiveIntegerField("Menge", default=1, validators=[MinValueValidator(1)])
+    quantity = models.PositiveIntegerField(
+        "Menge", default=1, validators=[MinValueValidator(1), MaxValueValidator(MAX_QUANTITY)]
+    )
     limit = money_field(
         "Preisgrenze je Stück",
         null=True,
         blank=True,
-        validators=[MinValueValidator(Decimal("0.01"))],
+        validators=[MinValueValidator(Decimal("0.01")), MaxValueValidator(MAX_MONEY)],
         help_text="Verkaufen: mindestens. Kaufen: höchstens. Daran wird der Gewinn gemessen.",
     )
     max_rounds = models.PositiveIntegerField(
@@ -246,7 +257,7 @@ class RunTask(TaskBase):
     assignee = models.ForeignKey(RunAgent, on_delete=models.SET_NULL, null=True, related_name="tasks")
     rounds_used = models.PositiveIntegerField(default=0)
     traded = models.PositiveIntegerField(default=0)
-    score = money_field(null=True)
+    score = models.DecimalField(max_digits=24, decimal_places=2, null=True)
 
     class Meta:
         ordering = ["number"]

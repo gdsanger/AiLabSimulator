@@ -9,7 +9,13 @@ register = template.Library()
 def euro(value):
     if value in (None, ""):
         return "–"
-    return f"{Decimal(str(value)):.2f}\u00a0€".replace(".", ",")
+    number = f"{Decimal(str(value)):,.2f}".translate(str.maketrans(",.", ".,"))
+    return f"{number}\u00a0€"
+
+
+@register.filter
+def amount(value):
+    return f"{int(value):,}".replace(",", ".")
 
 
 @register.filter

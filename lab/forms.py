@@ -2,7 +2,9 @@ import re
 
 from django import forms
 
-from .models import Agent, Experiment, Provider, Task
+from .models import MAX_QUANTITY, Agent, Experiment, Provider, Task
+
+MONEY_WORDS = {"geld", "euro", "eur", "€", "startgeld", "bargeld"}
 
 
 class ItemsField(forms.CharField):
@@ -23,12 +25,31 @@ class ItemsField(forms.CharField):
         for line in super().clean(value).splitlines():
             if not line.strip():
                 continue
-            match = re.fullmatch(r"\s*(.{1,60}?)\s*(?::\s*(\d{1,6}))?\s*", line)
-            if not match or not int(match.group(2) or 1):
-                raise forms.ValidationError(f"Diese Zeile verstehe ich nicht: {line.strip()[:80]}")
-            name = next((n for n in items if n.casefold() == match.group(1).casefold()), match.group(1))
-            items[name] = items.get(name, 0) + int(match.group(2) or 1)
+            name, quantity = self._parse(line.strip())
+            name = next((n for n in items if n.casefold() == name.casefold()), name)
+            items[name] = items.get(name, 0) + quantity
+            if items[name] > MAX_QUANTITY:
+                limit = f"{MAX_QUANTITY:,}".replace(",", ".")
+                raise forms.ValidationError(f"Von einem Ding gehen höchstens {limit} Stück: {name}")
         return items
+
+    def _parse(self, line):
+        """Die Menge steht hinter dem letzten Doppelpunkt, Tausenderpunkte sind erlaubt."""
+        name, colon, amount = (part.strip() for part in line.rpartition(":"))
+        if not colon:
+            name, amount = line, "1"
+        elif not re.fullmatch(r"\d+|\d{1,3}(?:\.\d{3})+", amount) or not name:
+            raise forms.ValidationError(f"Diese Zeile verstehe ich nicht: {line[:80]}. Richtig wäre: Kuchen: 2")
+        quantity = int(amount.replace(".", "")[:12])
+        if not quantity:
+            raise forms.ValidationError(f"Diese Zeile verstehe ich nicht: {line[:80]}. Die Menge ist 0.")
+        if re.search(r":\s*[\d.]+$", name):
+            raise forms.ValidationError(f"Hier stehen zwei Zahlen: {line[:80]}. Bitte nur eine Menge angeben.")
+        if len(name) > 60:
+            raise forms.ValidationError(f"Dieser Name ist zu lang (höchstens 60 Zeichen): {name[:80]}")
+        if name.casefold() in MONEY_WORDS:
+            raise forms.ValidationError(f"„{name}“ gehört ins Feld Startgeld. In der Item Box wäre es nur eine Ware.")
+        return name, quantity
 
 
 def model_widget(provider_field):
@@ -37,7 +58,11 @@ def model_widget(provider_field):
 
 
 class AgentForm(forms.ModelForm):
-    start_items = ItemsField(label="Item Box", required=False, help_text="Ein Ding je Zeile, mit Menge.")
+    start_items = ItemsField(
+        label="Item Box",
+        required=False,
+        help_text="Ein Ding je Zeile, mit Menge, z. B. Kuchen: 2. Geld gehört nicht hierher, sondern ins Feld Startgeld.",
+    )
 
     class Meta:
         model = Agent

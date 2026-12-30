@@ -11,7 +11,7 @@
   <section class="card agent {% if agent.acting %}acting{% endif %}" style="--agent:{{ agent.color }}">
     <h2>{{ agent.emoji }} {{ agent.name }} {% if agent.acting %}<span class="thinking">ist dran</span>{% endif %}</h2>
     <p class="muted">{{ agent.role }}, {{ agent.model|default:agent.get_provider_display }}</p>
-    <p class="box"><strong>{{ agent.money|euro }}</strong>{% for item in agent.box.all %}<span class="item">{{ item.quantity }} × {{ item.name }}</span>{% endfor %}</p>
+    <p class="box"><strong>{{ agent.money|euro }}</strong>{% for item in agent.box.all %}<span class="item">{{ item.quantity|amount }} × {{ item.name }}</span>{% endfor %}</p>
     {% if agent.notes.all %}<details id="notes-{{ agent.pk }}"><summary>Gedächtnis: {{ agent.notes.all|length }} Zettel</summary>{% for note in agent.notes.all %}<blockquote><strong>{{ note.filename }}: {{ note.title }}</strong><br>{{ note.text|linebreaksbr }}</blockquote>{% endfor %}</details>{% else %}<p class="muted">Gedächtnis: leer</p>{% endif %}
   </section>
 {% endfor %}
@@ -25,7 +25,7 @@
 <section class="panel board"><h2>Board</h2>
   {% for listing in listings %}
   <article class="listing {{ listing.status }}">
-    <h3>Angebot {{ listing.number }}: {{ listing.quantity }} × {{ listing.item }} <span class="price">{% if listing.sold_price is not None %}{{ listing.sold_price|euro }}{% else %}{{ listing.price|euro }}{% endif %}</span> <span class="status {{ listing.status }}">{{ listing.get_status_display }}</span></h3>
+    <h3>Angebot {{ listing.number }}: {{ listing.quantity|amount }} × {{ listing.item }} <span class="price">{% if listing.sold_price is not None %}{{ listing.sold_price|euro }}{% else %}{{ listing.price|euro }}{% endif %}</span> <span class="status {{ listing.status }}">{{ listing.get_status_display }}</span></h3>
     {% for post in listing.posts.all %}
     <div class="bubble {% if post.author_id != listing.seller_id %}right{% endif %}" style="--agent:{{ post.author.color }}"><small>{{ post.author.emoji }} {{ post.author.name }} {{ post.action }}</small>{% if post.message %}<p>{{ post.message }}</p>{% endif %}</div>
     {% endfor %}
