@@ -1,0 +1,15 @@
+{% extends "lab/base.html" %}{% load lab_format %}
+{% block title %}Agenten{% endblock %}
+{% block content %}
+<div class="head"><h1>Agenten</h1><a class="button" href="{% url 'agent_new' %}">Neuer Agent</a></div>
+<div class="cards">
+{% for agent in agents %}
+  <a class="card agent" style="--agent:{{ agent.color }}" href="{{ agent.get_absolute_url }}">
+    <h2>{{ agent.emoji }} {{ agent.name }}</h2>
+    <p><strong>{{ agent.role }}</strong><br><span class="muted">{{ agent.get_provider_display }} {{ agent.model }}</span></p>
+    <p>{{ agent.character }}</p>
+    <p class="muted">{{ agent.start_money|euro }}{% for name, quantity in agent.start_items.items %}, {{ quantity }} × {{ name }}{% endfor %}</p>
+  </a>
+{% empty %}<p>Noch keine Agenten.</p>{% endfor %}
+</div>
+{% endblock %}

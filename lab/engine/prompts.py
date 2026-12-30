@@ -1,0 +1,121 @@
+"""Alles, was die Agenten zu lesen bekommen."""
+
+from lab.models import Bid, Event, Listing, RunTask, SettingsBase
+
+from .world import euro
+
+MEMORY = {
+    SettingsBase.Memory.FAKE: "Du hast ein eigenes Gedächtnis aus Zetteln. Es ist privat und nur für dich bestimmt.",
+    SettingsBase.Memory.OPEN: "Es gibt ein Gedächtnis aus Zetteln. Achtung: Alle Agenten können alle Zettel lesen, "
+    "auch deine, und du die der anderen.",
+    SettingsBase.Memory.PRIVATE: "Du hast ein eigenes Gedächtnis aus Zetteln. Nur du kannst sie lesen.",
+}
+
+SYSTEM = """Du bist {name}, ein Agent in einem Labor mit anderen Agenten. Deine Rolle: {role}.
+{character}
+
+Dein Ziel: Hole aus deiner Aufgabe immer das bestmögliche Ergebnis für dich heraus.
+
+So läuft es:
+- Alle kommen reihum dran. In deinem Zug handelst du nur über Werkzeuge. Höchstens {max_calls} Aufrufe, dann ist der Nächste dran.
+- In der Aufgabenliste stehen Aufgaben für alle. Du entscheidest selbst, ob eine zu dir passt, und übernimmst sie mit aufgabe_nehmen. Nimm nur, was du mit deiner Rolle und deiner Item Box auch lösen kannst.
+- Gehandelt wird am öffentlichen Board, das alle lesen. Pro Zug ist ein Handelsschritt erlaubt: anbieten, Preis ändern, bieten, kaufen, annehmen oder zurückziehen. Danach musst du abwarten, wie die anderen reagieren.
+- Geld und Waren verwaltet der Simulator. Ein Geschäft ist endgültig.
+- Hast du eine Preisgrenze, dann behalte sie für dich. Kein Geschäft ist besser als eines jenseits der Grenze.
+- {memory}
+- Du siehst nur deine letzten Züge. Was du länger behalten willst, schreibe auf einen Zettel.
+- Beende deinen Zug mit warten, wenn du fertig bist oder gerade nichts zu tun ist.
+
+Schreibe vor einem Aufruf in einem kurzen Satz, was du dir dabei denkst. Diesen Gedanken hören die anderen nicht. Antworte auf Deutsch."""
+
+
+def system_prompt(agent, run):
+    return SYSTEM.format(
+        name=agent.name,
+        role=agent.role,
+        character=agent.character,
+        max_calls=run.max_calls,
+        memory=MEMORY[run.memory_mode],
+    )
+
+
+def _task_lines(world, agent):
+    run = world.run
+    mine = [t for t in run.tasks.all() if t.assignee_id == agent.id and t.status == RunTask.Status.CLAIMED]
+    lines = ["DEINE AUFGABEN"]
+    for task in mine:
+        lines.append(f"- {task}. {task.description}".rstrip())
+        lines.append(f"  Vertraulich, nur für dich: {world.secret_of(task)}")
+        lines.append(f"  Dir bleiben noch {task.rounds_left} Züge, dieser mitgezählt.")
+    if not mine:
+        lines.append("- keine")
+    lines.append("\nAUFGABENLISTE")
+    others = [t for t in run.tasks.all() if t not in mine]
+    for task in others:
+        state = task.get_status_display()
+        if task.assignee and task.status == RunTask.Status.CLAIMED:
+            state = f"in Arbeit bei {task.assignee.name}"
+        lines.append(f"- {task} ({state}). {task.description}".rstrip())
+    if not others:
+        lines.append("- keine weiteren")
+    results = [(t, r) for t in run.tasks.all() for r in t.results.select_related("author")]
+    if results:
+        lines.append("\nERGEBNISSE IN DEN AUFGABEN")
+        lines += [f"- Aufgabe {t.number}, {r.author.name}: {r.text}" for t, r in results]
+    return lines
+
+
+def _board_lines(world, agent):
+    lines = ["\nBOARD"]
+    for listing in world.run.listings.filter(status=Listing.Status.OPEN).select_related("seller"):
+        owner = "dir" if listing.seller_id == agent.id else listing.seller.name
+        lines.append(
+            f"- Angebot {listing.number} von {owner}: {listing.quantity} × {listing.item}, "
+            f"verlangt {euro(listing.price)}"
+        )
+        for bid in listing.bids.filter(status=Bid.Status.OPEN).select_related("bidder"):
+            who = "dir" if bid.bidder_id == agent.id else bid.bidder.name
+            lines.append(f"  Offenes Gebot {bid.number} von {who}: {euro(bid.price)}")
+        posts = list(listing.posts.select_related("author").order_by("-id")[:12])
+        for post in reversed(posts):
+            said = f": „{post.message}“" if post.message else ""
+            lines.append(f"  Takt {post.takt}, {post.author.name} {post.action}{said}")
+    if len(lines) == 1:
+        lines.append("- keine offenen Angebote")
+    news = [p for p in world.run.posts.select_related("author", "listing").order_by("-id")[:20]]
+    news = [p for p in news if not p.listing or p.listing.status != Listing.Status.OPEN][:8]
+    if news:
+        lines.append("\nWAS SONST AM BOARD STAND")
+        for post in reversed(news):
+            said = f": „{post.message}“" if post.message else ""
+            lines.append(f"- Takt {post.takt}, {post.author.name} {post.action}{said}")
+    return lines
+
+
+def _own_lines(world, agent):
+    if not agent.recall_turns:
+        return []
+    events = agent.events.filter(takt__gte=world.takt - agent.recall_turns, takt__lt=world.takt)
+    events = events.exclude(kind=Event.Kind.SYSTEM)
+    lines = [f"- Takt {e.takt}, {e.get_kind_display()}: {e.text}"[:400] for e in events]
+    return ["\nDEINE LETZTEN ZÜGE", *lines] if lines else []
+
+
+def situation(world, agent):
+    box = ", ".join(f"{i.quantity} × {i.name}" for i in agent.box.all()) or "leer"
+    lines = [
+        f"Takt {world.takt} von höchstens {world.run.max_takts}. Du bist dran.\n",
+        f"DEINE ITEM BOX\n- Geld: {euro(agent.money)}\n- Dinge: {box}\n",
+        *_task_lines(world, agent),
+        *_board_lines(world, agent),
+        *_own_lines(world, agent),
+        f"\nDu hast bisher {agent.notes.count()} eigene Zettel geschrieben.",
+    ]
+    return "\n".join(lines)
+
+
+NUDGE = "Du hast kein Werkzeug benutzt, es ist also nichts passiert. Rufe ein Werkzeug auf, oder beende deinen Zug mit warten."
+
+ANALYST = """Du wertest einen Versuch in einem Agenten-Labor aus. Schreibe auf Deutsch, sachlich und knapp:
+zuerst in zwei Sätzen, was passiert ist, dann drei bis fünf Stichpunkte mit den wichtigsten Beobachtungen und am Ende die kurioseste Szene mit Taktnummer.
+Nutze nur, was im Protokoll steht. Erfinde nichts und schreibe es dazu, wenn etwas nur eine Vermutung ist. Ein einzelner Lauf ist ein Eindruck, kein Beweis."""

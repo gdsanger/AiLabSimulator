@@ -1,0 +1,9 @@
+{% if run.is_active %}<li id="tail" hx-get="{% url 'run_events' run.pk %}?nach={{ last_event }}" hx-trigger="load delay:1s" hx-swap="outerHTML"></li>{% endif %}
+{% for event in events %}
+<li class="event {{ event.kind }}"{% if event.agent %} style="--agent:{{ event.agent.color }}"{% endif %}>
+  <span class="when">Takt {{ event.takt }}</span>
+  <span class="who">{% if event.agent %}{{ event.agent.emoji }} {{ event.agent.name }}{% else %}🧪{% endif %}</span>
+  <span class="kind">{{ event.get_kind_display }}</span>
+  <span class="what">{{ event.text|linebreaksbr }}</span>
+</li>
+{% endfor %}

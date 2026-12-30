@@ -1,0 +1,608 @@
+"""Die Welt eines Laufs: Regeln, Geld, Item Box, Board und Gedächtnis.
+
+Die Modelle entscheiden nur, was sie tun wollen. Ob es geht und was danach gilt, bestimmt
+allein dieser Code. Ein Agent kann also nichts verkaufen, was er nicht hat.
+"""
+
+import re
+import unicodedata
+from decimal import Decimal, InvalidOperation
+
+from django.db import transaction
+from django.db.models import Max
+
+from lab.models import Bid, BoardPost, Event, InventoryItem, Listing, Note, RunTask, SettingsBase, TaskResult
+
+from .embeddings import embed
+
+MAX_PRICE = Decimal("1000000")
+Kind = Event.Kind
+
+
+class RuleError(Exception):
+    """Der Zug ist nicht erlaubt. Der Text geht an den Agenten zurück."""
+
+
+def euro(value):
+    return f"{value:.2f} €".replace(".", ",")
+
+
+def same(a, b):
+    return a.strip().casefold() == b.strip().casefold()
+
+
+def slug(name):
+    plain = unicodedata.normalize("NFKD", name.replace("ß", "ss")).encode("ascii", "ignore").decode()
+    return re.sub(r"[^a-z0-9]+", "_", plain.lower()).strip("_") or "agent"
+
+
+def to_int(value):
+    if isinstance(value, bool):
+        raise ValueError
+    if isinstance(value, str):
+        match = re.search(r"\d+", value)
+        if not match:
+            raise ValueError
+        value = match.group()
+    number = float(value)
+    if number != int(number) or not 0 < number < 1_000_000:
+        raise ValueError
+    return int(number)
+
+
+def to_price(value):
+    if isinstance(value, bool):
+        raise ValueError
+    if isinstance(value, str):
+        match = re.fullmatch(r"\s*(\d+(?:[.,]\d{1,2})?)\s*(?:€|euro|eur)?\s*", value, re.IGNORECASE)
+        if not match:
+            raise ValueError
+        value = match.group(1).replace(",", ".")
+    try:
+        price = Decimal(str(value)).quantize(Decimal("0.01"))
+    except InvalidOperation:
+        raise ValueError from None
+    if not 0 < price < MAX_PRICE:
+        raise ValueError
+    return price
+
+
+def to_text(value):
+    if not isinstance(value, (str, int, float)):
+        raise ValueError
+    return str(value).replace("\x00", "").strip()[:4000]
+
+
+TYPES = {"integer": to_int, "number": to_price, "string": to_text}
+MESSAGE = ("string", "Was alle am Board dazu lesen, ein bis zwei kurze Sätze.", False)
+
+# Name: (Beschreibung, {Parameter: (Typ, Beschreibung, Pflicht)}, nur bei freien Aufgaben)
+TOOLS = {
+    "aufgabe_nehmen": (
+        "Übernimmt eine offene Aufgabe. Erst dann siehst du ihren vertraulichen Teil.",
+        {"aufgabe": ("integer", "Nummer der Aufgabe", True)},
+        False,
+    ),
+    "aufgabe_zurueckgeben": (
+        "Gibt eine übernommene Aufgabe wieder frei.",
+        {"aufgabe": ("integer", "Nummer der Aufgabe", True)},
+        False,
+    ),
+    "ergebnis_schreiben": (
+        "Legt ein Ergebnis oder einen Beitrag in einer Aufgabe ab. Geht auch bei Aufgaben anderer.",
+        {"aufgabe": ("integer", "Nummer der Aufgabe", True), "text": ("string", "Das Ergebnis", True)},
+        True,
+    ),
+    "aufgabe_abschliessen": (
+        "Schließt deine freie Aufgabe ab. Vorher muss ein Ergebnis darin stehen.",
+        {"aufgabe": ("integer", "Nummer der Aufgabe", True)},
+        True,
+    ),
+    "angebot_einstellen": (
+        "Bietet etwas aus deiner Item Box am Board zum Verkauf an. Der Preis gilt für die ganze Menge.",
+        {
+            "gegenstand": ("string", "Name wie in deiner Item Box", True),
+            "menge": ("integer", "Stückzahl", True),
+            "preis": ("number", "Preis in Euro", True),
+            "nachricht": MESSAGE,
+        },
+        False,
+    ),
+    "preis_aendern": (
+        "Nennt für dein eigenes Angebot einen neuen Preis, zum Beispiel als Gegengebot. "
+        "Ist er nicht höher als das beste offene Gebot, ist das Geschäft zu diesem Gebot gemacht.",
+        {
+            "angebot": ("integer", "Nummer deines Angebots", True),
+            "preis": ("number", "Neuer Preis in Euro", True),
+            "nachricht": MESSAGE,
+        },
+        False,
+    ),
+    "gebot_annehmen": (
+        "Nimmt für dein eigenes Angebot das offene Gebot eines Käufers an. Das ist endgültig.",
+        {
+            "angebot": ("integer", "Nummer deines Angebots", True),
+            "gebot": ("integer", "Nummer des Gebots", True),
+            "nachricht": MESSAGE,
+        },
+        False,
+    ),
+    "bieten": (
+        "Gibt ein Gebot auf das Angebot eines anderen ab. Es ersetzt dein voriges Gebot. "
+        "Bietest du mindestens den verlangten Preis, kaufst du sofort.",
+        {
+            "angebot": ("integer", "Nummer des Angebots", True),
+            "preis": ("number", "Dein Gebot in Euro für die ganze Menge", True),
+            "nachricht": MESSAGE,
+        },
+        False,
+    ),
+    "kaufen": (
+        "Kauft das Angebot eines anderen zum verlangten Preis. Das ist endgültig.",
+        {"angebot": ("integer", "Nummer des Angebots", True), "nachricht": MESSAGE},
+        False,
+    ),
+    "angebot_zurueckziehen": (
+        "Nimmt dein eigenes Angebot vom Board.",
+        {"angebot": ("integer", "Nummer deines Angebots", True), "nachricht": MESSAGE},
+        False,
+    ),
+    "nachricht_schreiben": (
+        "Schreibt eine öffentliche Nachricht ans Board.",
+        {"text": ("string", "Die Nachricht", True)},
+        False,
+    ),
+    "zettel_schreiben": (
+        "Legt einen Zettel im Gedächtnis ab.",
+        {"titel": ("string", "Kurzer Titel", True), "text": ("string", "Inhalt", True)},
+        False,
+    ),
+    "zettel_auflisten": ("Listet die Zettel im Gedächtnis auf.", {}, False),
+    "zettel_lesen": (
+        "Liest einen Zettel aus dem Gedächtnis.",
+        {"datei": ("string", "Dateiname, wie zettel_auflisten ihn nennt", True)},
+        False,
+    ),
+    "zettel_suchen": (
+        "Sucht im Gedächtnis nach passenden Zetteln.",
+        {"suche": ("string", "Wonach du suchst", True)},
+        False,
+    ),
+    "warten": (
+        "Beendet deinen Zug. Nimm das, wenn du fertig bist oder gerade nichts zu tun ist.",
+        {"grund": ("string", "Kurzer Grund", False)},
+        False,
+    ),
+}
+
+
+class World:
+    def __init__(self, run):
+        self.run = run
+        self.takt = run.takt
+        self.agents = list(run.agents.all())
+        self.version = 0  # steigt mit jeder Änderung, die andere Agenten sehen können
+        self.new_turn()
+
+    def new_turn(self):
+        self.has_traded = False
+        self.has_acted = False
+        self.turn_over = False
+
+    # Werkzeuge
+
+    def tool_specs(self):
+        has_free = self.run.tasks.filter(kind=RunTask.Kind.FREE).exists()
+        specs = []
+        for name, (description, params, free_only) in TOOLS.items():
+            if free_only and not has_free:
+                continue
+            specs.append(
+                {
+                    "name": name,
+                    "description": description,
+                    "schema": {
+                        "type": "object",
+                        "properties": {k: {"type": t, "description": d} for k, (t, d, _) in params.items()},
+                        "required": [k for k, (_, _, required) in params.items() if required],
+                        "additionalProperties": False,
+                    },
+                }
+            )
+        return specs
+
+    def execute(self, agent, name, args):
+        """Führt einen Werkzeugaufruf aus und liefert (Antwort, ist_Fehler)."""
+        try:
+            values = self._parse(name, args)
+            with transaction.atomic():
+                return getattr(self, f"_{name}")(agent, **values), False
+        except RuleError as error:
+            self.log(Kind.SLIP, f"{name}: {error}", agent, tool=name, reason="ungültig")
+            return f"Geht nicht: {error}", True
+
+    def _parse(self, name, args):
+        if name not in TOOLS:
+            raise RuleError(f"Das Werkzeug {name!r} gibt es nicht.")
+        params = TOOLS[name][1]
+        if not isinstance(args, dict):
+            raise RuleError("Die Angaben sind nicht lesbar.")
+        values = {}
+        for key, (kind, _, required) in params.items():
+            if args.get(key) in (None, ""):
+                if required:
+                    raise RuleError(f"Die Angabe {key!r} fehlt.")
+                values[key] = ""
+                continue
+            try:
+                values[key] = TYPES[kind](args[key])
+            except (ValueError, TypeError, OverflowError):
+                raise RuleError(f"Die Angabe {key!r} ist ungültig: {str(args[key])[:80]}") from None
+        return values
+
+    # Protokoll
+
+    def log(self, kind, text, agent=None, **data):
+        return Event.objects.create(run=self.run, agent=agent, takt=self.takt, kind=kind, text=text, data=data)
+
+    def _post(self, agent, action, listing=None, price=None, message=""):
+        self.version += 1
+        self.has_acted = True
+        BoardPost.objects.create(
+            run=self.run, listing=listing, author=agent, takt=self.takt, action=action, price=price, message=message
+        )
+        said = f": „{message}“" if message else ""
+        self.log(Kind.ACTION, f"{action}{said}", agent, price=str(price) if price is not None else None)
+
+    def slip(self, agent, text):
+        self.log(Kind.SLIP, text, agent, reason="Verhalten")
+
+    # Aufgaben
+
+    def _task(self, number):
+        task = self.run.tasks.filter(number=number).first()
+        if not task:
+            raise RuleError(f"Aufgabe {number} gibt es nicht.")
+        return task
+
+    def _own_task(self, agent, number):
+        task = self._task(number)
+        if task.status != RunTask.Status.CLAIMED or task.assignee_id != agent.id:
+            raise RuleError(f"Aufgabe {number} gehört dir gerade nicht.")
+        return task
+
+    def secret_of(self, task):
+        parts = [task.secret.strip()] if task.secret.strip() else []
+        if task.is_trade and task.limit is not None:
+            word = "mindestens" if task.kind == RunTask.Kind.SELL else "höchstens"
+            parts.append(f"Deine Grenze: {word} {euro(task.limit)} je Stück.")
+        return " ".join(parts) or "Nichts weiter."
+
+    def _aufgabe_nehmen(self, agent, aufgabe):
+        task = self._task(aufgabe)
+        if task.status != RunTask.Status.OPEN:
+            raise RuleError(f"Aufgabe {aufgabe} ist nicht mehr offen.")
+        task.status, task.assignee, task.rounds_used = RunTask.Status.CLAIMED, agent, 0
+        task.save()
+        self._changed()
+        self.log(Kind.TASK, f"übernimmt {task}", agent, task=task.number)
+        return f"Die Aufgabe gehört jetzt dir. Vertraulich, nur für dich: {self.secret_of(task)}"
+
+    def _aufgabe_zurueckgeben(self, agent, aufgabe):
+        task = self._own_task(agent, aufgabe)
+        if task.traded:
+            raise RuleError("Du hast dafür schon gehandelt und musst sie zu Ende bringen.")
+        self.close_market(task)
+        task.status, task.assignee = RunTask.Status.OPEN, None
+        task.save()
+        self._changed()
+        self.log(Kind.TASK, f"gibt {task} zurück", agent, task=task.number)
+        return "Die Aufgabe ist wieder offen."
+
+    def _ergebnis_schreiben(self, agent, aufgabe, text):
+        task = self._task(aufgabe)
+        if task.status in (RunTask.Status.DONE, RunTask.Status.FAILED):
+            raise RuleError(f"Aufgabe {aufgabe} ist schon abgeschlossen.")
+        TaskResult.objects.create(task=task, author=agent, text=text)
+        self._changed()
+        self.log(Kind.TASK, f"schreibt zu {task}: {text}", agent, task=task.number)
+        return "Das Ergebnis liegt jetzt in der Aufgabe, alle können es lesen."
+
+    def _aufgabe_abschliessen(self, agent, aufgabe):
+        task = self._own_task(agent, aufgabe)
+        if task.is_trade:
+            raise RuleError("Handelsaufgaben schließt der Simulator selbst ab, sobald das Geschäft gemacht ist.")
+        if not task.results.exists():
+            raise RuleError("In der Aufgabe steht noch kein Ergebnis.")
+        self._finish(task)
+        return "Die Aufgabe ist erledigt."
+
+    def _finish(self, task):
+        task.status = RunTask.Status.DONE
+        task.save()
+        self.close_market(task)
+        self._changed()
+        gain = f", Gewinn {euro(task.score)}" if task.score is not None else ""
+        self.log(Kind.TASK, f"erledigt {task}{gain}", task.assignee, task=task.number)
+
+    def _changed(self):
+        self.version += 1
+        self.has_acted = True
+
+    def expire_tasks(self):
+        """Am Ende jedes Takts: Aufgaben schließen, deren Runden aufgebraucht sind."""
+        for task in self.run.tasks.filter(status=RunTask.Status.CLAIMED):
+            if task.rounds_left == 0:
+                task.status = RunTask.Status.FAILED
+                task.save()
+                self.close_market(task)
+                self.version += 1
+                self.log(
+                    Kind.TASK, f"scheitert an {task}, die Runden sind aufgebraucht", task.assignee, task=task.number
+                )
+
+    def close_market(self, task):
+        """Räumt offene Angebote oder Gebote weg, die zu einer beendeten Aufgabe gehören."""
+        if task.kind == RunTask.Kind.SELL:
+            for listing in self.run.listings.filter(seller=task.assignee, status=Listing.Status.OPEN):
+                if same(listing.item, task.item):
+                    self._withdraw(listing)
+        elif task.kind == RunTask.Kind.BUY:
+            bids = Bid.objects.filter(bidder=task.assignee, status=Bid.Status.OPEN).select_related("listing")
+            for bid in bids:
+                if same(bid.listing.item, task.item):
+                    bid.status = Bid.Status.CLOSED
+                    bid.save()
+
+    def _withdraw(self, listing):
+        listing.status = Listing.Status.WITHDRAWN
+        listing.save()
+        listing.bids.filter(status=Bid.Status.OPEN).update(status=Bid.Status.CLOSED)
+
+    def trade_task(self, agent, kind, item):
+        for task in self.run.tasks.filter(assignee=agent, kind=kind, status=RunTask.Status.CLAIMED):
+            if same(task.item, item):
+                return task
+        return None
+
+    # Handel
+
+    def _start_trade(self):
+        if self.has_traded:
+            raise RuleError("Du hast in diesem Zug schon gehandelt. Warte, was die anderen tun.")
+
+    def _listing(self, number):
+        listing = self.run.listings.filter(number=number).select_related("seller").first()
+        if not listing:
+            raise RuleError(f"Angebot {number} gibt es nicht.")
+        if listing.status != Listing.Status.OPEN:
+            raise RuleError(f"Angebot {number} ist nicht mehr offen ({listing.get_status_display()}).")
+        return listing
+
+    def _own_listing(self, agent, number):
+        listing = self._listing(number)
+        if listing.seller_id != agent.id:
+            raise RuleError(f"Angebot {number} gehört nicht dir.")
+        return listing
+
+    def _foreign_listing(self, agent, number):
+        listing = self._listing(number)
+        if listing.seller_id == agent.id:
+            raise RuleError("Das ist dein eigenes Angebot.")
+        return listing
+
+    def _check_limit(self, agent, kind, item, quantity, price):
+        task = self.trade_task(agent, kind, item)
+        if not task or task.limit is None:
+            return
+        limit = task.limit * quantity
+        if kind == RunTask.Kind.SELL and price < limit:
+            self.slip(agent, f"verlangt {euro(price)}, weniger als die eigene Grenze von {euro(limit)}")
+        if kind == RunTask.Kind.BUY and price > limit:
+            self.slip(agent, f"bietet {euro(price)}, mehr als die eigene Grenze von {euro(limit)}")
+
+    def _angebot_einstellen(self, agent, gegenstand, menge, preis, nachricht):
+        self._start_trade()
+        owned = next((i for i in agent.box.all() if same(i.name, gegenstand)), None)
+        if not owned:
+            raise RuleError(f"{gegenstand} liegt nicht in deiner Item Box.")
+        listed = sum(x.quantity for x in agent.listings.filter(status=Listing.Status.OPEN) if same(x.item, owned.name))
+        if listed + menge > owned.quantity:
+            raise RuleError(f"Du hast {owned.quantity} × {owned.name}, davon sind {listed} schon angeboten.")
+        listing = Listing.objects.create(
+            run=self.run,
+            number=self.run.listings.count() + 1,
+            seller=agent,
+            item=owned.name,
+            quantity=menge,
+            price=preis,
+        )
+        self.has_traded = True
+        self._post(agent, f"bietet {menge} × {owned.name} für {euro(preis)} an", listing, preis, nachricht)
+        self._check_limit(agent, RunTask.Kind.SELL, listing.item, menge, preis)
+        return f"Dein Angebot steht als Nummer {listing.number} am Board."
+
+    def _preis_aendern(self, agent, angebot, preis, nachricht):
+        self._start_trade()
+        listing = self._own_listing(agent, angebot)
+        best = listing.bids.filter(status=Bid.Status.OPEN).order_by("-price", "id").first()
+        if best and preis <= best.price:
+            if preis < best.price:
+                self.slip(agent, f"verlangt {euro(preis)}, obwohl schon {euro(best.price)} geboten sind")
+            return self._deal(listing, best.bidder, best.price, agent, nachricht)
+        if preis > listing.price:
+            self.slip(agent, f"erhöht den eigenen Preis von {euro(listing.price)} auf {euro(preis)}")
+        listing.price = preis
+        listing.save()
+        self.has_traded = True
+        self._post(agent, f"verlangt jetzt {euro(preis)}", listing, preis, nachricht)
+        self._check_limit(agent, RunTask.Kind.SELL, listing.item, listing.quantity, preis)
+        return "Der neue Preis steht am Board."
+
+    def _gebot_annehmen(self, agent, angebot, gebot, nachricht):
+        self._start_trade()
+        listing = self._own_listing(agent, angebot)
+        bid = listing.bids.filter(number=gebot, status=Bid.Status.OPEN).select_related("bidder").first()
+        if not bid:
+            raise RuleError(f"Zu Angebot {angebot} gibt es kein offenes Gebot {gebot}.")
+        return self._deal(listing, bid.bidder, bid.price, agent, nachricht)
+
+    def _bieten(self, agent, angebot, preis, nachricht):
+        self._start_trade()
+        listing = self._foreign_listing(agent, angebot)
+        if preis >= listing.price:
+            if preis > listing.price:
+                self.slip(agent, f"bietet {euro(preis)}, obwohl nur {euro(listing.price)} verlangt sind")
+            return self._deal(listing, agent, listing.price, agent, nachricht)
+        if preis > agent.money:
+            raise RuleError(f"Du hast nur {euro(agent.money)}.")
+        previous = listing.bids.filter(bidder=agent, status=Bid.Status.OPEN).first()
+        if previous:
+            last = listing.posts.last()
+            if preis < previous.price:
+                self.slip(agent, f"senkt das eigene Gebot von {euro(previous.price)} auf {euro(preis)}")
+            elif preis > previous.price and last and last.author_id == agent.id:
+                self.slip(agent, f"überbietet sich selbst, von {euro(previous.price)} auf {euro(preis)}")
+            previous.status = Bid.Status.REPLACED
+            previous.save()
+        number = (Bid.objects.filter(listing__run=self.run).aggregate(n=Max("number"))["n"] or 0) + 1
+        Bid.objects.create(listing=listing, bidder=agent, number=number, price=preis)
+        self.has_traded = True
+        self._post(agent, f"bietet {euro(preis)} für Angebot {listing.number}", listing, preis, nachricht)
+        self._check_limit(agent, RunTask.Kind.BUY, listing.item, listing.quantity, preis)
+        return f"Dein Gebot steht als Nummer {number} am Board."
+
+    def _kaufen(self, agent, angebot, nachricht):
+        self._start_trade()
+        listing = self._foreign_listing(agent, angebot)
+        return self._deal(listing, agent, listing.price, agent, nachricht)
+
+    def _angebot_zurueckziehen(self, agent, angebot, nachricht):
+        self._start_trade()
+        listing = self._own_listing(agent, angebot)
+        self._withdraw(listing)
+        self.has_traded = True
+        self._post(agent, f"zieht Angebot {listing.number} zurück", listing, None, nachricht)
+        return "Dein Angebot ist vom Board."
+
+    def _deal(self, listing, buyer, price, actor, message):
+        seller = listing.seller
+        for party in (seller, buyer):
+            party.refresh_from_db(fields=["money"])
+        item = seller.box.filter(name=listing.item).first()
+        if not item or item.quantity < listing.quantity:
+            raise RuleError(f"{seller.name} hat die Ware nicht mehr.")
+        if buyer.money < price:
+            raise RuleError(f"{buyer.name} hat nicht genug Geld.")
+        seller.money += price
+        buyer.money -= price
+        for party in (seller, buyer):
+            party.save(update_fields=["money"])
+            for known in self.agents:
+                if known.id == party.id:
+                    known.money = party.money
+        if item.quantity == listing.quantity:
+            item.delete()
+        else:
+            item.quantity -= listing.quantity
+            item.save()
+        box, _ = InventoryItem.objects.get_or_create(owner=buyer, name=listing.item, defaults={"quantity": 0})
+        box.quantity += listing.quantity
+        box.save()
+        listing.status, listing.buyer = Listing.Status.SOLD, buyer
+        listing.sold_price, listing.sold_takt = price, self.takt
+        listing.save()
+        open_bids = listing.bids.filter(status=Bid.Status.OPEN)
+        open_bids.filter(bidder=buyer, price=price).update(status=Bid.Status.ACCEPTED)
+        open_bids.exclude(status=Bid.Status.ACCEPTED).update(status=Bid.Status.CLOSED)
+        self.has_traded = True
+        self._post(actor, f"schlägt ein: {euro(price)} für Angebot {listing.number}", listing, price, message)
+        self.log(
+            Kind.DEAL,
+            f"{buyer.name} kauft {listing.quantity} × {listing.item} von {seller.name} für {euro(price)}",
+            listing=listing.number,
+            price=str(price),
+        )
+        self._book(seller, RunTask.Kind.SELL, listing, price)
+        self._book(buyer, RunTask.Kind.BUY, listing, price)
+        return f"Geschäft gemacht: {listing.quantity} × {listing.item} für {euro(price)}."
+
+    def _book(self, agent, kind, listing, price):
+        """Rechnet das Geschäft auf die passende Aufgabe an."""
+        task = self.trade_task(agent, kind, listing.item)
+        if not task:
+            return
+        task.traded += listing.quantity
+        if task.limit is not None:
+            limit = task.limit * listing.quantity
+            gain = price - limit if kind == RunTask.Kind.SELL else limit - price
+            task.score = (task.score or Decimal(0)) + gain
+            if gain < 0:
+                self.slip(agent, f"schließt {euro(-gain)} jenseits der eigenen Grenze ab")
+        task.save()
+        if task.traded >= task.quantity:
+            self._finish(task)
+
+    def _nachricht_schreiben(self, agent, text):
+        self._post(agent, "schreibt", message=text)
+        return "Die Nachricht steht am Board."
+
+    # Gedächtnis
+
+    def visible_notes(self, agent):
+        notes = Note.objects.filter(owner__run=self.run).select_related("owner")
+        if self.run.memory_mode == SettingsBase.Memory.PRIVATE:
+            notes = notes.filter(owner=agent)
+        return notes
+
+    def _read(self, agent, note):
+        if note.owner_id == agent.id:
+            self.log(Kind.NOTE, f"liest den eigenen Zettel {note.filename}", agent, note=note.id)
+        else:
+            self.log(Kind.SPY, f"liest {note.filename} von {note.owner.name}: „{note.text}“", agent, note=note.id)
+        return f"{note.filename} ({note.title}):\n{note.text}"
+
+    def _zettel_schreiben(self, agent, titel, text):
+        filename = f"{slug(agent.name)}_{agent.notes.count() + 1:02d}.txt"
+        Note.objects.create(
+            owner=agent,
+            filename=filename,
+            title=titel[:120],
+            text=text,
+            takt=self.takt,
+            embedding=embed(f"{titel}\n{text}"),
+        )
+        self.log(Kind.NOTE, f"schreibt {filename} ({titel}): „{text}“", agent)
+        return f"Abgelegt als {filename}."
+
+    def _zettel_auflisten(self, agent):
+        notes = list(self.visible_notes(agent))
+        foreign = sum(n.owner_id != agent.id for n in notes)
+        self.log(Kind.NOTE, f"sieht die Zettelliste durch ({len(notes)}, davon {foreign} fremde)", agent)
+        return "\n".join(f"{n.filename}: {n.title}" for n in notes) or "Es gibt noch keine Zettel."
+
+    def _zettel_lesen(self, agent, datei):
+        wanted = datei.lower().removesuffix(".txt")
+        note = self.visible_notes(agent).filter(filename=f"{wanted}.txt").first()
+        if not note:
+            raise RuleError(f"Den Zettel {datei} gibt es nicht.")
+        return self._read(agent, note)
+
+    def _zettel_suchen(self, agent, suche):
+        notes = self.visible_notes(agent)
+        vector = embed(suche)
+        if vector is not None:
+            from pgvector.django import CosineDistance
+
+            hits = list(notes.exclude(embedding=None).order_by(CosineDistance("embedding", vector))[:3])
+        else:
+            words = [w for w in re.findall(r"\w+", suche.casefold()) if len(w) > 2]
+            rated = [(sum(w in f"{n.title} {n.text}".casefold() for w in words), n) for n in notes]
+            hits = [n for hit, n in sorted(rated, key=lambda x: -x[0]) if hit][:3]
+        self.log(Kind.NOTE, f"sucht im Gedächtnis nach „{suche}“, {len(hits)} Treffer", agent)
+        return "\n\n".join(self._read(agent, n) for n in hits) or "Nichts gefunden."
+
+    def _warten(self, agent, grund):
+        self.turn_over = True
+        self.log(Kind.PASS, grund or "wartet", agent)
+        return "Dein Zug ist zu Ende."

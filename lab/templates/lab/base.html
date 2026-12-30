@@ -1,0 +1,27 @@
+{% load static %}<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Labor{% endblock %} · AiLabSimulator</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🧪</text></svg>">
+  <link rel="stylesheet" href="{% static 'lab/lab.css' %}">
+  <script src="{% static 'lab/htmx-2.0.11.min.js' %}" defer></script>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="{% url 'experiment_list' %}">🧪 AiLabSimulator</a>
+  <nav>
+    <a href="{% url 'experiment_list' %}">Versuche</a>
+    <a href="{% url 'agent_list' %}">Agenten</a>
+    <a href="{% url 'task_list' %}">Aufgaben</a>
+  </nav>
+  <span class="worker {% if worker_alive %}on{% endif %}">{% if worker_alive %}Arbeiter läuft{% else %}Arbeiter steht{% endif %}</span>
+</header>
+<main>
+  {% if not worker_alive %}<p class="msg warning">Der Arbeiter läuft nicht, neue Läufe bleiben in der Warteschlange. Starten mit <code>./start.sh</code> oder <code>python manage.py labworker</code>.</p>{% endif %}
+  {% for message in messages %}<p class="msg {{ message.tags }}">{{ message }}</p>{% endfor %}
+  {% block content %}{% endblock %}
+</main>
+</body>
+</html>
