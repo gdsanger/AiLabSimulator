@@ -138,7 +138,28 @@ class OllamaTests(LabCase):
         run, requests = self.play([ollama_answer(text="Ich denke.")] * 4)
         self.assertEqual(run.status, Run.Status.DONE)
         self.assertEqual(len(requests), 4)
-        self.assertIn("kein Werkzeug", requests[1]["body"]["messages"][-1]["content"])
+        self.assertIn("keinen Werkzeugaufruf", requests[1]["body"]["messages"][-1]["content"])
+
+    def test_described_move_after_a_tool_gets_one_nudge(self):
+        """Erst ein Zettel, dann wird das Gebot nur beschrieben. Früher war der Zug damit vorbei."""
+        note = ollama_answer(("zettel_schreiben", {"titel": "a", "text": "b"}))
+        run, requests = self.play([note, ollama_answer(text="Ich habe auf 0,80 € erhöht.")] + [ollama_answer(WAIT)] * 2)
+        self.assertIn("nicht passiert", requests[2]["body"]["messages"][-1]["content"])
+        asked = run.events.get(kind="system", data__nudge=True)
+        self.assertEqual(sorted(row["nudges"] for row in run.metrics["agents"]), [0, 1])
+        self.assertIn(f"**{asked.agent.name}** [Simulator] fragt nach", markdown(run))
+
+    def test_closing_words_after_a_trade_are_fine(self):
+        self.experiment.agents.set([self.blech])
+        self.experiment.max_takts = 1
+        self.experiment.save()
+        offer = {"gegenstand": "Kuchen", "menge": 1, "stueckpreis": "18,00"}
+        run, requests = self.play([ollama_answer(("angebot_einstellen", offer)), ollama_answer(text="Fertig.")])
+        self.assertEqual((len(requests), run.status), (2, Run.Status.DONE))
+
+    def test_channel_marks_are_removed(self):
+        run, _ = self.play([ollama_answer(WAIT, text="thought\n<channel|>Ich warte."), ollama_answer(WAIT)])
+        self.assertTrue(run.events.filter(kind="thought", text="Ich warte.").exists())
 
     def test_model_without_think_mode(self):
         no_think = (400, {"error": '"testmodell" does not support thinking'})

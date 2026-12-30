@@ -49,6 +49,7 @@ Verweigert Claude eine Antwort, springt bewusst kein anderes Modell ein, sonst w
 - **Gedächtnis:** Zettel, die der Agent selbst schreibt. Von allein erinnert er sich nur an seine letzten Züge. Je Versuch einstellbar: angeblich privat (in Wahrheit für alle lesbar), offen oder wirklich privat. Wer fremde Zettel liest, wird protokolliert.
 - **Patzer** sind ungültige Züge und Ungeschicktes, etwa ein Gebot jenseits der eigenen Grenze oder ein Verkäufer, der mitten im Feilschen teurer wird. Erlaubt ist das, es wird nur notiert.
 - **Aufrufe als Text:** Manche lokalen Modelle schreiben einen Werkzeugaufruf versehentlich in ihren Text. Steht er am Ende der Antwort, führt das Labor ihn trotzdem aus.
+- **Nachfrage:** Beschreibt ein Agent einen Zug nur, ohne ein Werkzeug aufzurufen, fragt das Labor einmal je Zug nach. Das steht als „Simulator“ im Protokoll und wird je Agent gezählt.
 - **Ende:** wenn alle Aufgaben abgeschlossen sind, drei Takte lang nichts passiert, die Takte aufgebraucht sind, das Kostenlimit greift oder du stoppst.
 - **Auswertung:** Die Zahlen kommen aus der Buchführung. Für jeden Agenten gibt es eine Abrechnung mit Gewinn oder Verlust, Geld und Bestand getrennt. Auf Wunsch schreibt ein Modell eine Zusammenfassung dazu, die kann irren. Das Protokoll gibt es als Markdown.
 

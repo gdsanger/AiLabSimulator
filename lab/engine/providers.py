@@ -73,7 +73,7 @@ def ollama_models():
 
 
 QUOTE = '<|"|>'
-MARKUP = re.compile(r"<\|?/?tool_call\|?>|</?thought>?")
+MARKUP = re.compile(r"<\|?/?tool_call\|?>|<\|?channel\|?>(?:thought\b)?|</?thought>?|\Athought\n")
 
 
 def _written_args(text, pos):

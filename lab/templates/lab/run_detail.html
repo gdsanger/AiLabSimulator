@@ -26,8 +26,8 @@
   <p class="muted">„Gegenüber der Grenze“ heißt: so viel besser oder schlechter als die eigene Preisgrenze. „Nur Geld“ heißt: Es gab keine Grenze zum Messen, der Wert der Ware steckt nicht darin.</p>
   <h3>Verhalten und Aufwand</h3>
   <div class="scroll"><table>
-    <thead><tr><th>Agent</th><th>Modell</th><th>Patzer</th><th>Zettel</th><th>Fremde gelesen</th><th>Tokens</th><th>Rechenzeit</th><th>Kosten</th></tr></thead>
-    <tbody>{% for row in run.metrics.agents %}<tr><td>{{ row.emoji }} {{ row.name }}</td><td>{{ row.model }}</td><td>{{ row.slips }}</td><td>{{ row.notes }}</td><td>{{ row.spied }}</td><td>{{ row.tokens }}</td><td>{{ row.seconds|duration }}</td><td>{{ row.cost|dollar }}</td></tr>{% endfor %}</tbody>
+    <thead><tr><th>Agent</th><th>Modell</th><th>Patzer</th><th>Nachfragen</th><th>Zettel</th><th>Fremde gelesen</th><th>Tokens</th><th>Rechenzeit</th><th>Kosten</th></tr></thead>
+    <tbody>{% for row in run.metrics.agents %}<tr><td>{{ row.emoji }} {{ row.name }}</td><td>{{ row.model }}</td><td>{{ row.slips }}</td><td>{{ row.nudges }}</td><td>{{ row.notes }}</td><td>{{ row.spied }}</td><td>{{ row.tokens }}</td><td>{{ row.seconds|duration }}</td><td>{{ row.cost|dollar }}</td></tr>{% endfor %}</tbody>
   </table></div>
   {% if run.metrics.slips %}<h3>Patzer</h3><ul>{% for slip in run.metrics.slips %}<li>{{ slip.agent }}: {{ slip.text }}{% if slip.count > 1 %} ({{ slip.count }}-mal){% endif %}</li>{% endfor %}</ul>{% endif %}
   {% endif %}

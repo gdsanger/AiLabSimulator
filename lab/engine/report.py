@@ -79,6 +79,7 @@ def metrics(run):
                 **account(agent, tasks, sold),
                 "balance": str(agent.balance),
                 "slips": kinds[Kind.SLIP],
+                "nudges": sum(e.kind == Kind.SYSTEM and bool(e.data.get("nudge")) for e in own),
                 "spied": kinds[Kind.SPY],
                 "notes": agent.notes.count(),
                 "tokens": agent.tokens_in + agent.tokens_out,
