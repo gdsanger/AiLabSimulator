@@ -115,7 +115,8 @@ def delete(request, kind, pk):
 def comparison(runs):
     """Zahlen über alle fertigen Läufe eines Versuchs."""
     done = [r for r in runs if r.status == Run.Status.DONE and r.metrics]
-    prices = [Decimal(d["price"]) for r in done for d in r.metrics["deals"]]
+    deals = [(Decimal(d["price"]), d["quantity"]) for r in done for d in r.metrics["deals"]]
+    prices = [price / quantity for price, quantity in deals]
     agents = {}
     for run in done:
         for row in run.metrics["agents"]:
@@ -132,7 +133,7 @@ def comparison(runs):
     return {
         "runs": len(done),
         "with_deal": sum(bool(r.metrics["deals"]) for r in done),
-        "average": sum(prices) / len(prices) if prices else None,
+        "average": sum(p for p, _ in deals) / sum(q for _, q in deals) if deals else None,
         "lowest": min(prices, default=None),
         "highest": max(prices, default=None),
         "agents": [{"name": name, "model": model, **total} for (name, model), total in sorted(agents.items())],

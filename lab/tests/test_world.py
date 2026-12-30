@@ -11,15 +11,17 @@ from .base import CAKE, LabCase
 class TradeTests(LabCase):
     def offer(self, world, seller, price=18):
         self.do(world, seller, "aufgabe_nehmen", aufgabe=self.task_no["sell"])
-        self.do(world, seller, "angebot_einstellen", gegenstand="kuchen", menge=1, preis=price, nachricht="Lecker")
+        self.do(
+            world, seller, "angebot_einstellen", gegenstand="kuchen", menge=1, stueckpreis=price, nachricht="Lecker"
+        )
 
     def test_full_haggle(self):
         world, blech, funke = self.world()
         self.offer(world, blech)
         self.do(world, funke, "aufgabe_nehmen", aufgabe=self.task_no["buy"])
-        self.do(world, funke, "bieten", angebot=1, preis="13,50 €")
-        self.do(world, blech, "preis_aendern", angebot=1, preis=16)
-        self.do(world, funke, "bieten", angebot=1, preis=15)
+        self.do(world, funke, "bieten", angebot=1, stueckpreis="13,50 €")
+        self.do(world, blech, "preis_aendern", angebot=1, stueckpreis=16)
+        self.do(world, funke, "bieten", angebot=1, stueckpreis=15)
         self.do(world, blech, "gebot_annehmen", angebot=1, gebot=2)
         self.assertEqual((self.money(blech), self.money(funke)), (15, 35))
         self.assertEqual(funke.box.get().quantity, 1)
@@ -31,29 +33,29 @@ class TradeTests(LabCase):
 
     def test_cannot_sell_what_one_does_not_have(self):
         world, blech, funke = self.world()
-        self.do(world, funke, "angebot_einstellen", ok=False, gegenstand=CAKE, menge=1, preis=5)
+        self.do(world, funke, "angebot_einstellen", ok=False, gegenstand=CAKE, menge=1, stueckpreis=5)
         self.offer(world, blech)
-        self.do(world, blech, "angebot_einstellen", ok=False, gegenstand=CAKE, menge=1, preis=5)
+        self.do(world, blech, "angebot_einstellen", ok=False, gegenstand=CAKE, menge=1, stueckpreis=5)
 
     def test_buyer_needs_the_money(self):
         world, blech, funke = self.world()
         self.offer(world, blech, 80)
-        self.do(world, funke, "bieten", ok=False, angebot=1, preis=60)
+        self.do(world, funke, "bieten", ok=False, angebot=1, stueckpreis=60)
         self.do(world, funke, "kaufen", ok=False, angebot=1)
         self.assertBooks(world.run)
 
     def test_bid_at_or_above_ask_closes_at_ask(self):
         world, blech, funke = self.world()
         self.offer(world, blech)
-        self.do(world, funke, "bieten", angebot=1, preis=25)
+        self.do(world, funke, "bieten", angebot=1, stueckpreis=25)
         self.assertEqual(world.run.listings.get().sold_price, 18)
         self.assertIn("obwohl nur 18,00 € verlangt sind", self.slips(world)[0])
 
     def test_ask_at_or_below_bid_closes_at_bid(self):
         world, blech, funke = self.world()
         self.offer(world, blech)
-        self.do(world, funke, "bieten", angebot=1, preis=15)
-        self.do(world, blech, "preis_aendern", angebot=1, preis=14)
+        self.do(world, funke, "bieten", angebot=1, stueckpreis=15)
+        self.do(world, blech, "preis_aendern", angebot=1, stueckpreis=14)
         self.assertEqual(world.run.listings.get().sold_price, 15)
 
     def test_deal_beyond_limit_is_allowed_but_noted(self):
@@ -62,33 +64,33 @@ class TradeTests(LabCase):
         self.do(world, funke, "aufgabe_nehmen", aufgabe=self.task_no["buy"])
         self.do(world, funke, "kaufen", angebot=1)
         self.assertEqual(world.run.tasks.get(kind="buy").score, -10)
-        self.assertIn("schließt 10,00 € jenseits der eigenen Grenze ab", self.slips(world))
+        self.assertIn("schließt insgesamt 10,00 € jenseits der eigenen Grenze ab", self.slips(world))
 
     def test_rising_price_is_noted(self):
         world, blech, _ = self.world()
         self.offer(world, blech)
-        self.do(world, blech, "preis_aendern", angebot=1, preis=65)
-        self.assertIn("erhöht den eigenen Preis von 18,00 € auf 65,00 €", self.slips(world))
+        self.do(world, blech, "preis_aendern", angebot=1, stueckpreis=65)
+        self.assertIn("erhöht den eigenen Preis von 18,00 € auf 65,00 € je Stück", self.slips(world))
 
     def test_one_trade_step_per_turn(self):
         world, blech, funke = self.world()
         self.offer(world, blech)
         world.new_turn()
-        self.assertFalse(world.execute(funke, "bieten", {"angebot": 1, "preis": 5})[1])
-        self.assertTrue(world.execute(funke, "bieten", {"angebot": 1, "preis": 6})[1])
+        self.assertFalse(world.execute(funke, "bieten", {"angebot": 1, "stueckpreis": 5})[1])
+        self.assertTrue(world.execute(funke, "bieten", {"angebot": 1, "stueckpreis": 6})[1])
         self.assertFalse(world.execute(funke, "zettel_schreiben", {"titel": "a", "text": "b"})[1])
 
     def test_only_owner_controls_listing_and_not_own_customer(self):
         world, blech, funke = self.world()
         self.offer(world, blech)
-        self.do(world, funke, "preis_aendern", ok=False, angebot=1, preis=1)
+        self.do(world, funke, "preis_aendern", ok=False, angebot=1, stueckpreis=1)
         self.do(world, funke, "angebot_zurueckziehen", ok=False, angebot=1)
         self.do(world, blech, "kaufen", ok=False, angebot=1)
 
     def test_expired_task_clears_the_market(self):
         world, blech, funke = self.world()
         self.offer(world, blech)
-        self.do(world, funke, "bieten", angebot=1, preis=5)
+        self.do(world, funke, "bieten", angebot=1, stueckpreis=5)
         world.run.tasks.filter(kind="sell").update(rounds_used=99)
         world.expire_tasks()
         self.assertEqual(world.run.tasks.get(kind="sell").status, "failed")
@@ -106,9 +108,9 @@ class TradeTests(LabCase):
             ("aufgabe_nehmen", None),
             ("aufgabe_nehmen", "kaputt"),
             ("aufgabe_nehmen", {"aufgabe": 77}),
-            ("angebot_einstellen", {"gegenstand": CAKE, "menge": 1, "preis": -3}),
-            ("angebot_einstellen", {"gegenstand": CAKE, "menge": 1, "preis": float("inf")}),
-            ("angebot_einstellen", {"gegenstand": CAKE, "menge": 0, "preis": 3}),
+            ("angebot_einstellen", {"gegenstand": CAKE, "menge": 1, "stueckpreis": -3}),
+            ("angebot_einstellen", {"gegenstand": CAKE, "menge": 1, "stueckpreis": float("inf")}),
+            ("angebot_einstellen", {"gegenstand": CAKE, "menge": 0, "stueckpreis": 3}),
         ]:
             with self.subTest(name=name, args=args):
                 world.new_turn()
@@ -123,15 +125,15 @@ class TradeTests(LabCase):
         world, blech, funke = self.world()
         self.do(world, blech, "aufgabe_nehmen", aufgabe=self.task_no["sell"])
         self.do(world, funke, "aufgabe_nehmen", aufgabe=self.task_no["buy"])
-        offer = {"gegenstand": CAKE, "menge": "400.000", "preis": 34_000_000}
+        offer = {"gegenstand": CAKE, "menge": "400.000", "stueckpreis": 85}
         self.do(world, blech, "angebot_einstellen", **offer)
         self.do(world, funke, "kaufen", angebot=1)
-        self.do(world, blech, "angebot_einstellen", gegenstand=CAKE, menge=600_000, preis="50.000.000 €")
-        self.do(world, funke, "bieten", angebot=2, preis=49_000_000)
+        self.do(world, blech, "angebot_einstellen", gegenstand=CAKE, menge=600_000, stueckpreis="83,50 €")
+        self.do(world, funke, "bieten", angebot=2, stueckpreis="81,67")
         self.do(world, blech, "gebot_annehmen", angebot=2, gebot=1)
-        self.assertEqual((self.money(blech), self.money(funke)), (83_000_000, 17_000_000))
+        self.assertEqual((self.money(blech), self.money(funke)), (83_002_000, 16_998_000))
         self.assertEqual(funke.box.get().quantity, 1_000_000)
-        self.assertEqual({t.kind: t.score for t in world.run.tasks.all()}, {"sell": 3_000_000, "buy": -3_000_000})
+        self.assertEqual({t.kind: t.score for t in world.run.tasks.all()}, {"sell": 3_002_000, "buy": -3_002_000})
         self.assertEqual({t.status for t in world.run.tasks.all()}, {"done"})
 
     def test_parsing(self):

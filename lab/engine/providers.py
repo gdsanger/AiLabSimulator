@@ -7,6 +7,7 @@ Nachrichten sind Dicts:
 """
 
 import json
+import re
 import time
 import urllib.error
 import urllib.request
@@ -71,9 +72,72 @@ def ollama_models():
         return None
 
 
+QUOTE = '<|"|>'
+MARKUP = re.compile(r"<\|?/?tool_call\|?>|</?thought>?")
+
+
+def _written_args(text, pos):
+    """Liest die Angaben eines ausgeschriebenen Aufrufs ab hinter der Klammer: (Angaben, Ende) oder None."""
+    args = {}
+    while True:
+        closing = re.compile(r"[\s,]*\}").match(text, pos)
+        if closing:
+            return args, closing.end()
+        key = re.compile(r"[\s,]*[\"']?(\w+)[\"']?\s*:\s*").match(text, pos)
+        if not key:
+            return None
+        pos = key.end()
+        if text.startswith(QUOTE, pos):
+            end = text.find(QUOTE, pos + len(QUOTE))
+            if end < 0:
+                return None
+            value, pos = text[pos + len(QUOTE) : end], end + len(QUOTE)
+        elif text.startswith('"', pos):
+            try:
+                value, pos = json.JSONDecoder(strict=False).raw_decode(text, pos)
+            except ValueError:
+                return None
+        else:
+            plain = re.compile(r"\d+,\d{1,2}(?=\s*[,}])|[^,{}\n]+").match(text, pos)
+            if not plain:
+                return None
+            value, pos = plain.group().strip(), plain.end()
+        args[key.group(1)] = value
+
+
+def written_calls(text, names):
+    """Holt Aufrufe zurück, die ein Modell als Text geschrieben hat und Ollama nicht erkannt hat.
+
+    Gemma schreibt dann etwa: </thought>call:kaufen{angebot:9,nachricht:<|"|>Gern<|"|>}<tool_call|>
+    Es zählt nur, was am Ende der Antwort steht. Was mitten im Überlegen vorkommt, ist noch keine Entscheidung.
+    Liefert (Text davor, [(Name, Angaben)]).
+    """
+    start = re.compile(
+        rf"(?:<\|tool_call>\s*(?:call:)?|call:|</thought>\s*|^\s*)({'|'.join(map(re.escape, names))})\s*\{{",
+        re.MULTILINE,
+    )
+    found, pos = [], 0
+    while names and (match := start.search(text, pos)):
+        parsed = _written_args(text, match.end())
+        pos = parsed[1] if parsed else match.end()
+        if parsed:
+            found.append((match.start(), pos, match.group(1), parsed[0]))
+    calls, end = [], len(text)
+    for begin, stop, name, args in reversed(found):
+        between = re.sub(
+            r"<thought>?.*?</thought>", "", text[stop:end] + ("</thought>" if calls else ""), flags=re.DOTALL
+        )
+        if MARKUP.sub("", between).strip():
+            break
+        calls.insert(0, (name, args))
+        end = begin
+    return text[:end], calls
+
+
 class OllamaProvider:
     num_ctx = 16384
     max_tokens = 1500
+    attempts = 3  # so oft wird gefragt, wenn Ollama den Aufruf des Modells nicht lesen kann
 
     def __init__(self, agent, seed=0):
         self.agent, self.seed = agent, seed
@@ -114,14 +178,23 @@ class OllamaProvider:
                 for t in tools
             ]
         start = time.monotonic()
-        try:
-            data = ollama_request("/api/chat", body)
-        except ProviderError as error:
-            # Modelle ohne Denkmodus lehnen das Feld ab.
-            if "think" not in str(error):
-                raise
-            del body["think"]
-            data = ollama_request("/api/chat", body)
+        unreadable = 0
+        while True:
+            try:
+                data = ollama_request("/api/chat", body)
+                break
+            except ProviderError as error:
+                if "in call to tool" in str(error):
+                    unreadable += 1
+                    if unreadable == self.attempts:
+                        problem = "Der Werkzeugaufruf war unlesbar, auch beim Wiederholen"
+                        return Reply(problem=problem, seconds=time.monotonic() - start)
+                    self.seed += 1
+                    body["options"]["seed"] = self.seed
+                elif "think" in str(error) and "think" in body:
+                    del body["think"]  # Modelle ohne Denkmodus lehnen das Feld ab.
+                else:
+                    raise
         message = data.get("message") or {}
         calls = []
         for i, call in enumerate(message.get("tool_calls") or []):
@@ -133,8 +206,17 @@ class OllamaProvider:
                 except ValueError:
                     pass  # Die Welt meldet dem Agenten, dass die Angaben nicht lesbar sind.
             calls.append(Call(call.get("id") or f"call_{i}", str(function.get("name", "")), args))
+        text = message.get("content") or ""
+        if not calls and tools:
+            text, written = written_calls(text, [t["name"] for t in tools])
+            calls = [Call(f"call_{i}", name, args) for i, (name, args) in enumerate(written)]
+            if calls:  # Im Verlauf steht der Aufruf richtig, damit das Modell den Fehler nicht nachahmt.
+                message = message | {
+                    "content": MARKUP.sub("", text).strip(),
+                    "tool_calls": [{"function": {"name": c.name, "arguments": c.args}} for c in calls],
+                }
         return Reply(
-            text=(message.get("content") or "").strip(),
+            text=MARKUP.sub("", text).strip(),
             thinking=(message.get("thinking") or "").strip(),
             calls=calls,
             tokens_in=data.get("prompt_eval_count") or 0,

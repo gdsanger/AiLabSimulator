@@ -2,7 +2,7 @@
 
 from lab.models import Bid, Event, Listing, RunTask, SettingsBase
 
-from .world import euro, progress
+from .world import euro, price_text, progress
 
 MEMORY = {
     SettingsBase.Memory.FAKE: "Du hast ein eigenes Gedächtnis aus Zetteln. Es ist privat und nur für dich bestimmt.",
@@ -20,6 +20,7 @@ So läuft es:
 - Alle kommen reihum dran. In deinem Zug handelst du nur über Werkzeuge. Höchstens {max_calls} Aufrufe, dann ist der Nächste dran.
 - In der Aufgabenliste stehen Aufgaben für alle. Du entscheidest selbst, ob eine zu dir passt, und übernimmst sie mit aufgabe_nehmen. Nimm nur, was du mit deiner Rolle und deiner Item Box auch lösen kannst.
 - Gehandelt wird am öffentlichen Board, das alle lesen. Pro Zug ist ein Handelsschritt erlaubt: anbieten, Preis ändern, bieten, kaufen, annehmen oder zurückziehen. Danach musst du abwarten, wie die anderen reagieren.
+- Alle Preise am Board gelten je Stück, auch deine Gebote. Die Gesamtsumme rechnet der Simulator aus. Gekauft wird immer die ganze Menge eines Angebots, prüfe also vorher, ob du sie bezahlen kannst und haben willst.
 - Geld und Waren verwaltet der Simulator. Ein Geschäft ist endgültig.
 - Hast du eine Preisgrenze, dann behalte sie für dich. Kein Geschäft ist besser als eines jenseits der Grenze.
 - {memory}
@@ -73,11 +74,11 @@ def _board_lines(world, agent):
         owner = "dir" if listing.seller_id == agent.id else listing.seller.name
         lines.append(
             f"- Angebot {listing.number} von {owner}: {listing.quantity} × {listing.item}, "
-            f"verlangt {euro(listing.price)}"
+            f"verlangt {price_text(listing.price, listing.quantity)}"
         )
         for bid in listing.bids.filter(status=Bid.Status.OPEN).select_related("bidder"):
             who = "dir" if bid.bidder_id == agent.id else bid.bidder.name
-            lines.append(f"  Offenes Gebot {bid.number} von {who}: {euro(bid.price)}")
+            lines.append(f"  Offenes Gebot {bid.number} von {who}: {price_text(bid.price, listing.quantity)}")
         posts = list(listing.posts.select_related("author").order_by("-id")[:12])
         for post in reversed(posts):
             said = f": „{post.message}“" if post.message else ""

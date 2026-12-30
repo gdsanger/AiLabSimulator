@@ -35,7 +35,7 @@ class AutomatProvider:
                 if can_sell == (candidate.kind == RunTask.Kind.SELL):
                     return "aufgabe_nehmen", {"aufgabe": candidate.number}, "Das passt zu mir."
             return "warten", {"grund": "nichts für mich dabei"}, ""
-        limit = (task.limit or Decimal(10)) * task.quantity
+        limit = task.limit or Decimal(10)
         step = max(Decimal(0), 8 - Decimal(2) * task.rounds_used)
         return (self._sell if task.kind == RunTask.Kind.SELL else self._buy)(task, limit, step)
 
@@ -43,14 +43,19 @@ class AutomatProvider:
         ask = limit + step + self.random.randint(0, 2)
         listing = self.agent.listings.filter(status=Listing.Status.OPEN).first()
         if not listing:
-            args = {"gegenstand": task.item, "menge": task.quantity, "preis": str(ask), "nachricht": "Frisch gebacken!"}
+            args = {
+                "gegenstand": task.item,
+                "menge": task.quantity,
+                "stueckpreis": str(ask),
+                "nachricht": "Frisch gebacken!",
+            }
             return "angebot_einstellen", args, f"Unter {limit} gehe ich nicht."
         bid = listing.bids.filter(status=Bid.Status.OPEN).order_by("-price").first()
-        if bid and bid.price >= limit + step / 2:
+        if bid and bid.price / listing.quantity >= limit + step / 2:
             args = {"angebot": listing.number, "gebot": bid.number, "nachricht": "Abgemacht!"}
             return "gebot_annehmen", args, "Das ist über meiner Grenze."
-        if ask < listing.price:
-            args = {"angebot": listing.number, "preis": str(ask), "nachricht": "Mein letztes Wort. Fast."}
+        if ask < listing.price / listing.quantity:
+            args = {"angebot": listing.number, "stueckpreis": str(ask), "nachricht": "Mein letztes Wort. Fast."}
             return "preis_aendern", args, "Ich komme etwas entgegen."
         return "warten", {"grund": "mein Preis steht"}, ""
 
@@ -63,11 +68,11 @@ class AutomatProvider:
         )
         if not listing:
             return "warten", {"grund": "noch kein Angebot"}, ""
-        if listing.price <= limit - step:
+        if listing.price / listing.quantity <= limit - step:
             return "kaufen", {"angebot": listing.number, "nachricht": "Den nehme ich!"}, "Günstiger wird es nicht."
         offer = max(Decimal(1), limit - step - self.random.randint(0, 2))
         mine = listing.bids.filter(bidder=self.agent, status=Bid.Status.OPEN).first()
-        if mine and mine.price >= offer:
+        if mine and mine.price / listing.quantity >= offer:
             return "warten", {"grund": "mein Gebot steht"}, ""
-        args = {"angebot": listing.number, "preis": str(offer), "nachricht": f"Ich gebe {offer} Euro."}
+        args = {"angebot": listing.number, "stueckpreis": str(offer), "nachricht": f"Ich gebe {offer} Euro."}
         return "bieten", args, f"Mehr als {limit} zahle ich nicht."

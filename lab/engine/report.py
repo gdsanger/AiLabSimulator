@@ -5,7 +5,7 @@ from decimal import Decimal
 
 from lab.models import Event, Listing, RunTask
 
-from .world import euro, gain_text, progress, same
+from .world import euro, gain_text, price_text, progress, same
 
 Kind = Event.Kind
 
@@ -116,7 +116,7 @@ def metrics(run):
 
 def facts(run, tasks, sold, events):
     lines = [
-        f"{x.buyer.name} kauft {x.quantity} × {x.item} von {x.seller.name} für {euro(x.sold_price)} in Takt {x.sold_takt}."
+        f"{x.buyer.name} kauft {x.quantity} × {x.item} von {x.seller.name} für {price_text(x.sold_price, x.quantity)} in Takt {x.sold_takt}."
         for x in sold
     ] or ["Es kam kein Geschäft zustande."]
     lines += _bargaining_room(tasks, sold)

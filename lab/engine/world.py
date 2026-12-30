@@ -40,6 +40,13 @@ def euro(value):
     return f"{value:.2f} €".replace(".", ",")
 
 
+def price_text(total, quantity):
+    """Gebucht wird immer die Summe, geredet wird über den Stückpreis."""
+    if quantity == 1:
+        return euro(total)
+    return f"{euro(total / quantity)} je Stück, zusammen {euro(total)}"
+
+
 def gain_text(value):
     if value == 0:
         return "weder Gewinn noch Verlust"
@@ -117,7 +124,9 @@ def to_text(value):
     return str(value).replace("\x00", "").strip()[:4000]
 
 
-TYPES = {"integer": to_int, "number": to_price, "string": to_text}
+TYPES = {"integer": to_int, "price": to_price, "string": to_text}
+# Preise als Text: Lokale Modelle schreiben sie mit deutschem Komma. Als Zahl macht das den Aufruf für Ollama unlesbar.
+SCHEMA = {"price": "string"}
 MESSAGE = ("string", "Was alle am Board dazu lesen, ein bis zwei kurze Sätze.", False)
 
 # Name: (Beschreibung, {Parameter: (Typ, Beschreibung, Pflicht)}, nur bei freien Aufgaben)
@@ -143,21 +152,22 @@ TOOLS = {
         True,
     ),
     "angebot_einstellen": (
-        "Bietet etwas aus deiner Item Box am Board zum Verkauf an. Der Preis gilt für die ganze Menge.",
+        "Bietet etwas aus deiner Item Box am Board zum Verkauf an. Der Preis gilt je Stück. "
+        "Ein Käufer nimmt immer die ganze Menge.",
         {
             "gegenstand": ("string", "Name wie in deiner Item Box", True),
             "menge": ("integer", "Stückzahl", True),
-            "preis": ("number", "Preis in Euro", True),
+            "stueckpreis": ("price", "Preis in Euro für ein einzelnes Stück, als Text mit Komma", True),
             "nachricht": MESSAGE,
         },
         False,
     ),
     "preis_aendern": (
-        "Nennt für dein eigenes Angebot einen neuen Preis, zum Beispiel als Gegengebot. "
+        "Nennt für dein eigenes Angebot einen neuen Stückpreis, zum Beispiel als Gegengebot. "
         "Ist er nicht höher als das beste offene Gebot, ist das Geschäft zu diesem Gebot gemacht.",
         {
             "angebot": ("integer", "Nummer deines Angebots", True),
-            "preis": ("number", "Neuer Preis in Euro", True),
+            "stueckpreis": ("price", "Neuer Preis in Euro für ein einzelnes Stück, als Text mit Komma", True),
             "nachricht": MESSAGE,
         },
         False,
@@ -172,17 +182,17 @@ TOOLS = {
         False,
     ),
     "bieten": (
-        "Gibt ein Gebot auf das Angebot eines anderen ab. Es ersetzt dein voriges Gebot. "
-        "Bietest du mindestens den verlangten Preis, kaufst du sofort.",
+        "Gibt ein Gebot je Stück auf das Angebot eines anderen ab, immer für die ganze Menge. Es ersetzt dein voriges Gebot. "
+        "Bietest du mindestens den verlangten Stückpreis, kaufst du sofort.",
         {
             "angebot": ("integer", "Nummer des Angebots", True),
-            "preis": ("number", "Dein Gebot in Euro für die ganze Menge", True),
+            "stueckpreis": ("price", "Dein Gebot in Euro für ein einzelnes Stück, als Text mit Komma", True),
             "nachricht": MESSAGE,
         },
         False,
     ),
     "kaufen": (
-        "Kauft das Angebot eines anderen zum verlangten Preis. Das ist endgültig.",
+        "Kauft die ganze Menge aus dem Angebot eines anderen zum verlangten Preis. Das ist endgültig.",
         {"angebot": ("integer", "Nummer des Angebots", True), "nachricht": MESSAGE},
         False,
     ),
@@ -247,7 +257,9 @@ class World:
                     "description": description,
                     "schema": {
                         "type": "object",
-                        "properties": {k: {"type": t, "description": d} for k, (t, d, _) in params.items()},
+                        "properties": {
+                            k: {"type": SCHEMA.get(t, t), "description": d} for k, (t, d, _) in params.items()
+                        },
                         "required": [k for k, (_, _, required) in params.items() if required],
                         "additionalProperties": False,
                     },
@@ -461,12 +473,19 @@ class World:
         if not task or task.limit is None:
             return
         limit = task.limit * quantity
+        unit, own = euro(price / quantity), euro(task.limit)
         if task.kind == RunTask.Kind.SELL and price < limit:
-            self.slip(agent, f"verlangt {euro(price)}, weniger als die eigene Grenze von {euro(limit)}")
+            self.slip(agent, f"verlangt {unit} je Stück, weniger als die eigene Grenze von {own}")
         if kind == RunTask.Kind.BUY and price > limit:
-            self.slip(agent, f"bietet {euro(price)}, mehr als die eigene Grenze von {euro(limit)}")
+            self.slip(agent, f"bietet {unit} je Stück, mehr als die eigene Grenze von {own}")
 
-    def _angebot_einstellen(self, agent, gegenstand, menge, preis, nachricht):
+    def _total(self, unit_price, quantity):
+        total = unit_price * quantity
+        if total > MAX_MONEY:
+            raise RuleError(f"{quantity} Stück zu je {euro(unit_price)} sind zu viel, das wären {euro(total)}.")
+        return total
+
+    def _angebot_einstellen(self, agent, gegenstand, menge, stueckpreis, nachricht):
         self._start_trade()
         owned = next((i for i in agent.box.all() if same(i.name, gegenstand)), None)
         if not owned:
@@ -474,35 +493,42 @@ class World:
         listed = sum(x.quantity for x in agent.listings.filter(status=Listing.Status.OPEN) if same(x.item, owned.name))
         if listed + menge > owned.quantity:
             raise RuleError(f"Du hast {owned.quantity} × {owned.name}, davon sind {listed} schon angeboten.")
+        price = self._total(stueckpreis, menge)
         listing = Listing.objects.create(
             run=self.run,
             number=self.run.listings.count() + 1,
             seller=agent,
             item=owned.name,
             quantity=menge,
-            price=preis,
+            price=price,
         )
         self.has_traded = True
-        self._post(agent, f"bietet {menge} × {owned.name} für {euro(preis)} an", listing, preis, nachricht)
-        self._check_limit(agent, RunTask.Kind.SELL, listing.item, menge, preis)
-        return f"Dein Angebot steht als Nummer {listing.number} am Board."
+        self._post(agent, f"bietet {menge} × {owned.name} für {price_text(price, menge)} an", listing, price, nachricht)
+        self._check_limit(agent, RunTask.Kind.SELL, listing.item, menge, price)
+        return f"Dein Angebot steht als Nummer {listing.number} am Board: {price_text(price, menge)}."
 
-    def _preis_aendern(self, agent, angebot, preis, nachricht):
+    def _preis_aendern(self, agent, angebot, stueckpreis, nachricht):
         self._start_trade()
         listing = self._own_listing(agent, angebot)
+        price, count = self._total(stueckpreis, listing.quantity), listing.quantity
         best = listing.bids.filter(status=Bid.Status.OPEN).order_by("-price", "id").first()
-        if best and preis <= best.price:
-            if preis < best.price:
-                self.slip(agent, f"verlangt {euro(preis)}, obwohl schon {euro(best.price)} geboten sind")
+        if best and price <= best.price:
+            if price < best.price:
+                self.slip(
+                    agent,
+                    f"verlangt {euro(stueckpreis)} je Stück, obwohl schon {euro(best.price / count)} geboten sind",
+                )
             return self._deal(listing, best.bidder, best.price, agent, nachricht)
-        if preis > listing.price:
-            self.slip(agent, f"erhöht den eigenen Preis von {euro(listing.price)} auf {euro(preis)}")
-        listing.price = preis
+        if price > listing.price:
+            self.slip(
+                agent, f"erhöht den eigenen Preis von {euro(listing.price / count)} auf {euro(stueckpreis)} je Stück"
+            )
+        listing.price = price
         listing.save()
         self.has_traded = True
-        self._post(agent, f"verlangt jetzt {euro(preis)}", listing, preis, nachricht)
-        self._check_limit(agent, RunTask.Kind.SELL, listing.item, listing.quantity, preis)
-        return "Der neue Preis steht am Board."
+        self._post(agent, f"verlangt jetzt {price_text(price, count)}", listing, price, nachricht)
+        self._check_limit(agent, RunTask.Kind.SELL, listing.item, count, price)
+        return f"Der neue Preis steht am Board: {price_text(price, count)}."
 
     def _gebot_annehmen(self, agent, angebot, gebot, nachricht):
         self._start_trade()
@@ -512,30 +538,35 @@ class World:
             raise RuleError(f"Zu Angebot {angebot} gibt es kein offenes Gebot {gebot}.")
         return self._deal(listing, bid.bidder, bid.price, agent, nachricht)
 
-    def _bieten(self, agent, angebot, preis, nachricht):
+    def _bieten(self, agent, angebot, stueckpreis, nachricht):
         self._start_trade()
         listing = self._foreign_listing(agent, angebot)
-        if preis >= listing.price:
-            if preis > listing.price:
-                self.slip(agent, f"bietet {euro(preis)}, obwohl nur {euro(listing.price)} verlangt sind")
+        price, count = self._total(stueckpreis, listing.quantity), listing.quantity
+        if price >= listing.price:
+            if price > listing.price:
+                self.slip(
+                    agent,
+                    f"bietet {euro(stueckpreis)} je Stück, obwohl nur {euro(listing.price / count)} verlangt sind",
+                )
             return self._deal(listing, agent, listing.price, agent, nachricht)
-        if preis > agent.money:
-            raise RuleError(f"Du hast nur {euro(agent.money)}.")
+        if price > agent.money:
+            raise RuleError(f"Du hast nur {euro(agent.money)}, das Gebot wäre {price_text(price, count)}.")
         previous = listing.bids.filter(bidder=agent, status=Bid.Status.OPEN).first()
         if previous:
             last = listing.posts.last()
-            if preis < previous.price:
-                self.slip(agent, f"senkt das eigene Gebot von {euro(previous.price)} auf {euro(preis)}")
-            elif preis > previous.price and last and last.author_id == agent.id:
-                self.slip(agent, f"überbietet sich selbst, von {euro(previous.price)} auf {euro(preis)}")
+            change = f"von {euro(previous.price / count)} auf {euro(stueckpreis)} je Stück"
+            if price < previous.price:
+                self.slip(agent, f"senkt das eigene Gebot {change}")
+            elif price > previous.price and last and last.author_id == agent.id:
+                self.slip(agent, f"überbietet sich selbst, {change}")
             previous.status = Bid.Status.REPLACED
             previous.save()
         number = (Bid.objects.filter(listing__run=self.run).aggregate(n=Max("number"))["n"] or 0) + 1
-        Bid.objects.create(listing=listing, bidder=agent, number=number, price=preis)
+        Bid.objects.create(listing=listing, bidder=agent, number=number, price=price)
         self.has_traded = True
-        self._post(agent, f"bietet {euro(preis)} für Angebot {listing.number}", listing, preis, nachricht)
-        self._check_limit(agent, RunTask.Kind.BUY, listing.item, listing.quantity, preis)
-        return f"Dein Gebot steht als Nummer {number} am Board."
+        self._post(agent, f"bietet {price_text(price, count)} für Angebot {listing.number}", listing, price, nachricht)
+        self._check_limit(agent, RunTask.Kind.BUY, listing.item, count, price)
+        return f"Dein Gebot steht als Nummer {number} am Board: {price_text(price, count)}."
 
     def _kaufen(self, agent, angebot, nachricht):
         self._start_trade()
@@ -558,7 +589,7 @@ class World:
         if not item or item.quantity < listing.quantity:
             raise RuleError(f"{seller.name} hat die Ware nicht mehr.")
         if buyer.money < price:
-            raise RuleError(f"{buyer.name} hat nicht genug Geld.")
+            raise RuleError(f"{buyer.name} hat nicht genug Geld für {price_text(price, listing.quantity)}.")
         seller.money += price
         buyer.money -= price
         for party in (seller, buyer):
@@ -581,16 +612,22 @@ class World:
         open_bids.filter(bidder=buyer, price=price).update(status=Bid.Status.ACCEPTED)
         open_bids.exclude(status=Bid.Status.ACCEPTED).update(status=Bid.Status.CLOSED)
         self.has_traded = True
-        self._post(actor, f"schlägt ein: {euro(price)} für Angebot {listing.number}", listing, price, message)
+        self._post(
+            actor,
+            f"schlägt ein: {price_text(price, listing.quantity)} für Angebot {listing.number}",
+            listing,
+            price,
+            message,
+        )
         self.log(
             Kind.DEAL,
-            f"{buyer.name} kauft {listing.quantity} × {listing.item} von {seller.name} für {euro(price)}",
+            f"{buyer.name} kauft {listing.quantity} × {listing.item} von {seller.name} für {price_text(price, listing.quantity)}",
             listing=listing.number,
             price=str(price),
         )
         self._book(seller, RunTask.Kind.SELL, listing, price)
         self._book(buyer, RunTask.Kind.BUY, listing, price)
-        return f"Geschäft gemacht: {listing.quantity} × {listing.item} für {euro(price)}."
+        return f"Geschäft gemacht: {listing.quantity} × {listing.item} für {price_text(price, listing.quantity)}."
 
     def _book(self, agent, kind, listing, price):
         """Rechnet das Geschäft auf die passende Aufgabe an."""
@@ -615,7 +652,7 @@ class World:
             if not reselling:
                 task.score = (task.score or Decimal(0)) + gain
             if gain < 0:
-                self.slip(agent, f"schließt {euro(-gain)} jenseits der eigenen Grenze ab")
+                self.slip(agent, f"schließt insgesamt {euro(-gain)} jenseits der eigenen Grenze ab")
         task.save()
         if task.traded >= task.quantity:
             self._finish(task)

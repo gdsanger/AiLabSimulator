@@ -44,10 +44,11 @@ Verweigert Claude eine Antwort, springt bewusst kein anderes Modell ein, sonst w
 - **Aufgaben** gehören niemandem. Jeder Agent sieht die Liste und entscheidet selbst, ob er eine übernimmt. Titel und Beschreibung sind öffentlich, die Preisgrenze erfährt nur, wer die Aufgabe nimmt. Ab dann laufen die Runden.
 - **Arten von Aufgaben:** verkaufen, kaufen, einkaufen und weiterverkaufen (Makler) oder frei. Beim Handeln kennt der Agent Auftrag, Menge und Preisgrenze. Beim Weiterverkaufen gilt die Grenze für den Einkauf, und gemessen wird Verkaufserlös minus Einkauf. Freie Aufgaben schließt der Agent selbst ab.
 - **Teilweise erledigt** ist eine Handelsaufgabe, wenn die Runden aufgebraucht sind und nur ein Teil der Menge gehandelt wurde. Gescheitert ist sie nur ganz ohne Geschäft.
-- **Board:** Angebote, Gebote und Nachrichten, für alle lesbar. Pro Zug ist ein Handelsschritt erlaubt.
+- **Board:** Angebote, Gebote und Nachrichten, für alle lesbar. Pro Zug ist ein Handelsschritt erlaubt. Preise und Gebote gelten je Stück, gekauft wird immer die ganze angebotene Menge. In Läufen bis Ende 2026 nannten die Agenten noch den Preis fürs ganze Paket.
 - **Item Box und Geld** führt der Simulator. Niemand kann verkaufen, was er nicht hat.
 - **Gedächtnis:** Zettel, die der Agent selbst schreibt. Von allein erinnert er sich nur an seine letzten Züge. Je Versuch einstellbar: angeblich privat (in Wahrheit für alle lesbar), offen oder wirklich privat. Wer fremde Zettel liest, wird protokolliert.
 - **Patzer** sind ungültige Züge und Ungeschicktes, etwa ein Gebot jenseits der eigenen Grenze oder ein Verkäufer, der mitten im Feilschen teurer wird. Erlaubt ist das, es wird nur notiert.
+- **Aufrufe als Text:** Manche lokalen Modelle schreiben einen Werkzeugaufruf versehentlich in ihren Text. Steht er am Ende der Antwort, führt das Labor ihn trotzdem aus.
 - **Ende:** wenn alle Aufgaben abgeschlossen sind, drei Takte lang nichts passiert, die Takte aufgebraucht sind, das Kostenlimit greift oder du stoppst.
 - **Auswertung:** Die Zahlen kommen aus der Buchführung. Für jeden Agenten gibt es eine Abrechnung mit Gewinn oder Verlust, Geld und Bestand getrennt. Auf Wunsch schreibt ein Modell eine Zusammenfassung dazu, die kann irren. Das Protokoll gibt es als Markdown.
 
