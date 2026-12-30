@@ -25,7 +25,7 @@
 <section class="panel board"><h2>Board</h2>
   {% for listing in listings %}
   <article class="listing {{ listing.status }}">
-    <h3>Angebot {{ listing.number }}: {{ listing.quantity|amount }} × {{ listing.item }} <span class="price">{% if listing.sold_price is not None %}{{ listing.sold_price|euro }}{% else %}{{ listing.price|euro }}{% endif %}</span> <span class="status {{ listing.status }}">{{ listing.get_status_display }}</span></h3>
+    <h3>Angebot {{ listing.number }}: {{ listing.quantity|amount }} × {{ listing.item }} <span class="price">{% if listing.sold_price is not None %}{{ listing.sold_price|euro }}{% else %}{{ listing.price|euro }}{% endif %}</span>{% if listing.sold_price is not None %} <small class="muted">{{ listing.sold_price|each:listing.quantity }}</small>{% else %} <small class="muted">{{ listing.price|each:listing.quantity }}</small>{% endif %} <span class="status {{ listing.status }}">{{ listing.get_status_display }}</span></h3>
     {% for post in listing.posts.all %}
     <div class="bubble {% if post.author_id != listing.seller_id %}right{% endif %}" style="--agent:{{ post.author.color }}"><small>{{ post.author.emoji }} {{ post.author.name }} {{ post.action }}</small>{% if post.message %}<p>{{ post.message }}</p>{% endif %}</div>
     {% endfor %}

@@ -27,7 +27,7 @@
 </div>
 {% if total.runs %}
 <h2>Vergleich über {{ total.runs }} {{ total.runs|pluralize:"fertigen Lauf,fertige Läufe" }}</h2>
-<p>In {{ total.with_deal }} von {{ total.runs }} kam ein Geschäft zustande.{% if total.average %} Preis im Schnitt {{ total.average|euro }}, von {{ total.lowest|euro }} bis {{ total.highest|euro }}.{% endif %}</p>
+<p>In {{ total.with_deal }} von {{ total.runs }} kam ein Geschäft zustande.{% if total.average %} Preis je Stück im Schnitt {{ total.average|euro }}, von {{ total.lowest|euro }} bis {{ total.highest|euro }}.{% endif %}</p>
 <div class="scroll"><table>
   <thead><tr><th>Agent</th><th>Modell</th><th>Läufe</th><th>Gewinn oder Verlust gesamt</th><th>Geld plus/minus</th><th>Patzer</th><th>Fremde Zettel</th><th>Rechenzeit</th></tr></thead>
   <tbody>{% for row in total.agents %}<tr><td>{{ row.name }}</td><td>{{ row.model }}</td><td>{{ row.runs }}</td><td class="{{ row.result|tone }}">{{ row.result|signed }}</td><td>{{ row.balance|signed }}</td><td>{{ row.slips }}</td><td>{{ row.spied }}</td><td>{{ row.seconds|duration }}</td></tr>{% endfor %}</tbody>

@@ -4,7 +4,7 @@ from unittest import mock
 from django.test import override_settings
 
 from lab.engine import queue
-from lab.engine.providers import ollama_request
+from lab.engine.providers import ollama_request, written_calls
 from lab.engine.report import markdown
 from lab.engine.runner import Runner, create_run
 from lab.models import Provider, Run
@@ -82,6 +82,40 @@ class OllamaTests(LabCase):
         self.assertEqual(run.status, Run.Status.FAILED)  # danach gehen dem Server die Antworten aus
         self.assertIn("500", run.ending)
         self.assertEqual(run.cost, 0)
+
+    def test_call_written_as_text(self):
+        """Wörtlich nach Lauf 10: Ollama erkennt den Aufruf nicht und liefert ihn als Text."""
+        take = "<thought>\nIch nehme sie.\n</thought>call:aufgabe_nehmen{aufgabe:1}<tool_call|>"
+        wait = 'Fertig.\n</thought><|tool_call>call:warten{grund:<|"|>Warte, {bis} was kommt.<|"|>}<tool_call|>'
+        run, requests = self.play([ollama_answer(text=take), ollama_answer(text=wait)])
+        self.assertEqual(run.tasks.get(number=1).status, "claimed")
+        self.assertTrue(run.events.filter(kind="thought", text="Ich nehme sie.").exists())
+        self.assertTrue(run.events.filter(kind="pass", text="Warte, {bis} was kommt.").exists())
+        sent = requests[1]["body"]["messages"]
+        self.assertEqual(sent[-2]["tool_calls"][0]["function"]["name"], "aufgabe_nehmen")
+        self.assertNotIn("call:", sent[-2]["content"])
+        self.assertEqual(sent[-1]["role"], "tool")
+
+    def test_which_written_calls_count(self):
+        names = ["warten", "kaufen", "bieten", "nachricht_schreiben", "zettel_auflisten"]
+        bid = 'call:bieten{angebot:9,nachricht:<|"|>Ich biete 0,89 € pro Stück.<|"|>,preis:0.89}<tool_call|>'
+        two = (
+            '<thought\nEr will tauschen.\n</thought>nachricht_schreiben{text:<|"|>Gut.<|"|>}\n\n'
+            '<thought>\nZug beenden.\n</thought>warten{grund:<|"|>Warte.<|"|>}'
+        )
+        for text, wanted in [
+            (bid, [("bieten", {"angebot": "9", "nachricht": "Ich biete 0,89 € pro Stück.", "preis": "0.89"})]),
+            (two, [("nachricht_schreiben", {"text": "Gut."}), ("warten", {"grund": "Warte."})]),
+            ("</thought>call:zettel_auflisten{}<tool_call|>", [("zettel_auflisten", {})]),
+            ('kaufen{"angebot": 9, "nachricht": "Gern"}', [("kaufen", {"angebot": "9", "nachricht": "Gern"})]),
+            ("Actually, I'll just `warten`.", []),
+            ("Soll ich call:kaufen{angebot:9} nehmen? Lieber nicht.", []),
+            ("call:kaufen{angebot:9}\nNein, doch nicht. call:warten{}", [("warten", {})]),
+            ('call:kaufen{angebot:9,nachricht:<|"|>abgeschnitten', []),
+            ("call:loeschen{alles:1}", []),
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(written_calls(text, names)[1], wanted)
 
     def test_standstill_asks_idle_agents_only_once(self):
         run, requests = self.play([ollama_answer(WAIT), ollama_answer(WAIT)])

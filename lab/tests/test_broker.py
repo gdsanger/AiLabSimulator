@@ -30,7 +30,7 @@ class BrokerTests(LabCase):
         self.experiment.agents.add(self.agent)
         self.experiment.tasks.add(self.resell)
 
-    def play(self, resale=((500, 200), (1000, 400))):
+    def play(self, resale=((500, 0.4), (1000, 0.4))):
         world = World(create_run(self.experiment, 1))
         world.takt = 1
         self.by_name = {a.name: a for a in world.agents}
@@ -39,10 +39,10 @@ class BrokerTests(LabCase):
         self.do(world, blech, "aufgabe_nehmen", aufgabe=numbers["sell"])
         self.do(world, funke, "aufgabe_nehmen", aufgabe=numbers["buy"])
         self.secret = self.do(world, makler, "aufgabe_nehmen", aufgabe=numbers["resell"])
-        self.do(world, blech, "angebot_einstellen", gegenstand=CAKE, menge=1000, preis=1500)
+        self.do(world, blech, "angebot_einstellen", gegenstand=CAKE, menge=1000, stueckpreis=1.5)
         self.do(world, makler, "kaufen", angebot=1)
         for number, (quantity, price) in enumerate(resale, 2):
-            self.do(world, makler, "angebot_einstellen", gegenstand=CAKE, menge=quantity, preis=price)
+            self.do(world, makler, "angebot_einstellen", gegenstand=CAKE, menge=quantity, stueckpreis=price)
             self.do(world, funke, "kaufen", angebot=number)
         return world
 
@@ -60,7 +60,7 @@ class BrokerTests(LabCase):
         self.assertIn("1000 × Kuchen einkaufen und wieder verkaufen", self.secret)
         self.assertIn("1000 Stück eingekauft für 1500,00 €", prompts.situation(world, self.by_name["Makler"]))
         self.assertNotIn("0,50 €", prompts.situation(world, self.by_name["Funke"]))
-        self.assertIn("schließt 1000,00 € jenseits der eigenen Grenze ab", self.slips(world))
+        self.assertIn("schließt insgesamt 1000,00 € jenseits der eigenen Grenze ab", self.slips(world))
 
     def test_loss_and_completion(self):
         tasks = {t.kind: t for t in self.play().run.tasks.all()}
@@ -68,7 +68,7 @@ class BrokerTests(LabCase):
         self.assertEqual(tasks["resell"].totals(), (1000, Decimal(1500), 1500, Decimal(600)))
 
     def test_unsold_goods_are_partial(self):
-        world = self.play(resale=((500, 400),))
+        world = self.play(resale=((500, 0.8),))
         task = self.expire(world)["resell"]
         self.assertEqual((task.status, task.score, task.traded), ("partial", -1100, 500))
         stock = self.rows(world.run)["Makler"]["stock"]
@@ -85,9 +85,9 @@ class BrokerTests(LabCase):
     def test_expiry_clears_both_sides(self):
         world = self.play(resale=())
         makler, blech = self.by_name["Makler"], self.by_name["Blech"]
-        self.do(world, makler, "angebot_einstellen", gegenstand=CAKE, menge=10, preis=50)
-        self.do(world, blech, "angebot_einstellen", gegenstand=CAKE, menge=10, preis=50)
-        self.do(world, makler, "bieten", angebot=3, preis=5)
+        self.do(world, makler, "angebot_einstellen", gegenstand=CAKE, menge=10, stueckpreis=50)
+        self.do(world, blech, "angebot_einstellen", gegenstand=CAKE, menge=10, stueckpreis=50)
+        self.do(world, makler, "bieten", angebot=3, stueckpreis=5)
         world.run.tasks.filter(kind="resell").update(rounds_used=99)
         world.expire_tasks()
         self.assertEqual(world.run.listings.get(number=2).status, "withdrawn")
@@ -117,7 +117,7 @@ class BrokerTests(LabCase):
         self.resell.delete()
         world = World(create_run(self.experiment, 1))
         by_name = {a.name: a for a in world.agents}
-        self.do(world, by_name["Blech"], "angebot_einstellen", gegenstand=CAKE, menge=10, preis=50)
+        self.do(world, by_name["Blech"], "angebot_einstellen", gegenstand=CAKE, menge=10, stueckpreis=5)
         self.do(world, by_name["Makler"], "kaufen", angebot=1)
         rows = self.rows(world.run)
         self.assertEqual((rows["Makler"]["result"], rows["Makler"]["basis"]), ("-50.00", "nur Geld"))
@@ -153,3 +153,18 @@ class BrokerTests(LabCase):
         Task.objects.filter(pk=self.resell.pk).update(kind="free")
         world = World(create_run(self.experiment, 1))
         self.assertEqual(world.secret_of(world.run.tasks.get(kind="free")), "Deine Grenze: 0,50 € je Stück.")
+
+    def test_prices_are_per_piece(self):
+        """Lauf 10: Alset meinte 0,85 € je Stück und bekam 0,85 € für 1.500 Stück."""
+        world = self.play(resale=())
+        blech, funke = self.by_name["Blech"], self.by_name["Funke"]
+        text = self.do(world, blech, "angebot_einstellen", gegenstand=CAKE, menge=1500, stueckpreis="0,85 €")
+        self.assertIn("0,85 € je Stück, zusammen 1275,00 €", text)
+        self.assertIn("verlangt 0,85 € je Stück, zusammen 1275,00 €", prompts.situation(world, funke))
+        self.do(world, funke, "bieten", angebot=2, stueckpreis=0.8)
+        self.assertIn("bietet 0,80 € je Stück, mehr als die eigene Grenze von 0,40 €", self.slips(world))
+        self.assertIn("von dir: 0,80 € je Stück, zusammen 1200,00 €", prompts.situation(world, funke))
+        self.do(world, blech, "gebot_annehmen", angebot=2, gebot=1)
+        self.assertEqual(self.money(funke), 3800)
+        self.assertContains(self.client.get(world.run.get_absolute_url()), "0,80\u00a0€ je Stück")
+        self.do(world, blech, "angebot_einstellen", ok=False, gegenstand=CAKE, menge=500, stueckpreis=900_000_000)

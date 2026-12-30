@@ -14,6 +14,14 @@ def euro(value):
 
 
 @register.filter
+def each(total, quantity):
+    """Stückpreis als Zusatz. Leer, wenn er nicht auf den Cent aufgeht, wie bei alten Läufen mit Paketpreisen."""
+    if quantity == 1 or total is None or total * 100 % quantity:
+        return ""
+    return f"{euro(total / quantity)} je Stück"
+
+
+@register.filter
 def signed(value):
     """Betrag mit Vorzeichen, damit Verluste ins Auge fallen."""
     if value in (None, ""):
