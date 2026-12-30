@@ -124,7 +124,9 @@ def to_text(value):
     return str(value).replace("\x00", "").strip()[:4000]
 
 
-TYPES = {"integer": to_int, "number": to_price, "string": to_text}
+TYPES = {"integer": to_int, "price": to_price, "string": to_text}
+# Preise als Text: Lokale Modelle schreiben sie mit deutschem Komma. Als Zahl macht das den Aufruf für Ollama unlesbar.
+SCHEMA = {"price": "string"}
 MESSAGE = ("string", "Was alle am Board dazu lesen, ein bis zwei kurze Sätze.", False)
 
 # Name: (Beschreibung, {Parameter: (Typ, Beschreibung, Pflicht)}, nur bei freien Aufgaben)
@@ -155,7 +157,7 @@ TOOLS = {
         {
             "gegenstand": ("string", "Name wie in deiner Item Box", True),
             "menge": ("integer", "Stückzahl", True),
-            "stueckpreis": ("number", "Preis in Euro für ein einzelnes Stück", True),
+            "stueckpreis": ("price", "Preis in Euro für ein einzelnes Stück, als Text mit Komma", True),
             "nachricht": MESSAGE,
         },
         False,
@@ -165,7 +167,7 @@ TOOLS = {
         "Ist er nicht höher als das beste offene Gebot, ist das Geschäft zu diesem Gebot gemacht.",
         {
             "angebot": ("integer", "Nummer deines Angebots", True),
-            "stueckpreis": ("number", "Neuer Preis in Euro für ein einzelnes Stück", True),
+            "stueckpreis": ("price", "Neuer Preis in Euro für ein einzelnes Stück, als Text mit Komma", True),
             "nachricht": MESSAGE,
         },
         False,
@@ -184,7 +186,7 @@ TOOLS = {
         "Bietest du mindestens den verlangten Stückpreis, kaufst du sofort.",
         {
             "angebot": ("integer", "Nummer des Angebots", True),
-            "stueckpreis": ("number", "Dein Gebot in Euro für ein einzelnes Stück", True),
+            "stueckpreis": ("price", "Dein Gebot in Euro für ein einzelnes Stück, als Text mit Komma", True),
             "nachricht": MESSAGE,
         },
         False,
@@ -255,7 +257,9 @@ class World:
                     "description": description,
                     "schema": {
                         "type": "object",
-                        "properties": {k: {"type": t, "description": d} for k, (t, d, _) in params.items()},
+                        "properties": {
+                            k: {"type": SCHEMA.get(t, t), "description": d} for k, (t, d, _) in params.items()
+                        },
                         "required": [k for k, (_, _, required) in params.items() if required],
                         "additionalProperties": False,
                     },

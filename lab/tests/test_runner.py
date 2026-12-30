@@ -96,6 +96,17 @@ class OllamaTests(LabCase):
         self.assertNotIn("call:", sent[-2]["content"])
         self.assertEqual(sent[-1]["role"], "tool")
 
+    def test_unreadable_call_is_asked_again(self):
+        """Gemma schrieb stueckpreis:0,85 als Zahl. Ollama antwortet dann mit Fehler 500 statt mit einer Nachricht."""
+        broken = (500, {"error": "invalid arguments in call to tool \"bieten\": invalid character '8' looking for key"})
+        run, requests = self.play([broken, ollama_answer(WAIT), broken, broken, broken])
+        self.assertEqual(run.status, Run.Status.DONE)
+        seeds = [r["body"]["options"]["seed"] for r in requests]
+        self.assertEqual(len(set(seeds)), 5)
+        self.assertEqual([s["count"] for s in run.metrics["slips"]], [1])
+        price = next(t for t in requests[0]["body"]["tools"] if t["function"]["name"] == "bieten")
+        self.assertEqual(price["function"]["parameters"]["properties"]["stueckpreis"]["type"], "string")
+
     def test_which_written_calls_count(self):
         names = ["warten", "kaufen", "bieten", "nachricht_schreiben", "zettel_auflisten"]
         bid = 'call:bieten{angebot:9,nachricht:<|"|>Ich biete 0,89 € pro Stück.<|"|>,preis:0.89}<tool_call|>'
@@ -105,6 +116,7 @@ class OllamaTests(LabCase):
         )
         for text, wanted in [
             (bid, [("bieten", {"angebot": "9", "nachricht": "Ich biete 0,89 € pro Stück.", "preis": "0.89"})]),
+            ("call:bieten{angebot:9,preis:0,89}", [("bieten", {"angebot": "9", "preis": "0,89"})]),
             (two, [("nachricht_schreiben", {"text": "Gut."}), ("warten", {"grund": "Warte."})]),
             ("</thought>call:zettel_auflisten{}<tool_call|>", [("zettel_auflisten", {})]),
             ('kaufen{"angebot": 9, "nachricht": "Gern"}', [("kaufen", {"angebot": "9", "nachricht": "Gern"})]),

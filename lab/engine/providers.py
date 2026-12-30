@@ -98,7 +98,7 @@ def _written_args(text, pos):
             except ValueError:
                 return None
         else:
-            plain = re.compile(r"[^,{}\n]+").match(text, pos)
+            plain = re.compile(r"\d+,\d{1,2}(?=\s*[,}])|[^,{}\n]+").match(text, pos)
             if not plain:
                 return None
             value, pos = plain.group().strip(), plain.end()
@@ -137,6 +137,7 @@ def written_calls(text, names):
 class OllamaProvider:
     num_ctx = 16384
     max_tokens = 1500
+    attempts = 3  # so oft wird gefragt, wenn Ollama den Aufruf des Modells nicht lesen kann
 
     def __init__(self, agent, seed=0):
         self.agent, self.seed = agent, seed
@@ -177,14 +178,23 @@ class OllamaProvider:
                 for t in tools
             ]
         start = time.monotonic()
-        try:
-            data = ollama_request("/api/chat", body)
-        except ProviderError as error:
-            # Modelle ohne Denkmodus lehnen das Feld ab.
-            if "think" not in str(error):
-                raise
-            del body["think"]
-            data = ollama_request("/api/chat", body)
+        unreadable = 0
+        while True:
+            try:
+                data = ollama_request("/api/chat", body)
+                break
+            except ProviderError as error:
+                if "in call to tool" in str(error):
+                    unreadable += 1
+                    if unreadable == self.attempts:
+                        problem = "Der Werkzeugaufruf war unlesbar, auch beim Wiederholen"
+                        return Reply(problem=problem, seconds=time.monotonic() - start)
+                    self.seed += 1
+                    body["options"]["seed"] = self.seed
+                elif "think" in str(error) and "think" in body:
+                    del body["think"]  # Modelle ohne Denkmodus lehnen das Feld ab.
+                else:
+                    raise
         message = data.get("message") or {}
         calls = []
         for i, call in enumerate(message.get("tool_calls") or []):
