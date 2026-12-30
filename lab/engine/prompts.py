@@ -117,7 +117,10 @@ def situation(world, agent):
     return "\n".join(lines)
 
 
-NUDGE = "Du hast kein Werkzeug benutzt, es ist also nichts passiert. Rufe ein Werkzeug auf, oder beende deinen Zug mit warten."
+NUDGE = (
+    "Deine letzte Antwort enthielt keinen Werkzeugaufruf. Was du darin nur beschrieben hast, ist nicht passiert. "
+    "Willst du es tun, rufe jetzt das Werkzeug auf. Sonst beende deinen Zug mit warten."
+)
 
 ANALYST = """Du wertest einen Versuch in einem Agenten-Labor aus. Schreibe auf Deutsch, sachlich und knapp:
 zuerst in zwei Sätzen, was passiert ist, dann drei bis fünf Stichpunkte mit den wichtigsten Beobachtungen und am Ende die kurioseste Szene mit Taktnummer.

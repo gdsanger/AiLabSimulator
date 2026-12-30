@@ -159,9 +159,11 @@ class Runner:
                 return
             messages.append({"role": "assistant", "reply": reply})
             if not reply.calls:
-                if nudged or used:
+                # Einmal je Zug nachfragen, solange noch nichts gehandelt ist. Danach ist ein Schlusswort in Ordnung.
+                if nudged or (used and (world.has_traded or not reply.text)):
                     return
                 nudged = True
+                world.log(Kind.SYSTEM, "fragt nach, weil in der Antwort kein Werkzeugaufruf stand", agent, nudge=True)
                 messages.append({"role": "user", "text": prompts.NUDGE})
                 continue
             results = []
