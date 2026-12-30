@@ -10,9 +10,24 @@
   <p>{{ run.ending }}</p>
   {% if run.metrics %}
   <ul>{% for fact in run.metrics.facts %}<li>{{ fact }}</li>{% endfor %}</ul>
+  <h3>Abrechnung</h3>
   <div class="scroll"><table>
-    <thead><tr><th>Agent</th><th>Modell</th><th>Gewinn</th><th>Geld plus/minus</th><th>Patzer</th><th>Zettel</th><th>Fremde gelesen</th><th>Tokens</th><th>Rechenzeit</th><th>Kosten</th></tr></thead>
-    <tbody>{% for row in run.metrics.agents %}<tr><td>{{ row.emoji }} {{ row.name }}</td><td>{{ row.model }}</td><td>{{ row.gain|euro }}</td><td>{% if row.balance.0 != "-" %}+{% endif %}{{ row.balance|euro }}</td><td>{{ row.slips }}</td><td>{{ row.notes }}</td><td>{{ row.spied }}</td><td>{{ row.tokens }}</td><td>{{ row.seconds|duration }}</td><td>{{ row.cost|dollar }}</td></tr>{% endfor %}</tbody>
+    <thead><tr><th>Agent</th><th>Gewinn oder Verlust</th><th>Geld</th><th>Gekauft</th><th>Verkauft</th><th>Bestand</th></tr></thead>
+    <tbody>{% for row in run.metrics.agents %}<tr>
+      <td>{{ row.emoji }} {{ row.name }}</td>
+      {% if row.result %}<td><strong class="{{ row.result|tone }}">{{ row.result|signed }}</strong>{% if row.basis %}<br><small class="muted">{{ row.basis }}</small>{% endif %}</td>
+      <td>{{ row.balance|signed }}<br><small class="muted">{{ row.money_before|euro }} → {{ row.money_after|euro }}</small></td>
+      <td>{% if row.bought %}{{ row.bought|amount }} Stück<br><small class="muted">für {{ row.spent|euro }}</small>{% else %}–{% endif %}</td>
+      <td>{% if row.sold %}{{ row.sold|amount }} Stück<br><small class="muted">für {{ row.earned|euro }}</small>{% else %}–{% endif %}</td>
+      <td>{% for s in row.stock %}{{ s.item }}: {{ s.before|amount }} → {{ s.after|amount }}{% if not forloop.last %}<br>{% endif %}{% empty %}–{% endfor %}</td>
+      {% else %}<td>{{ row.gain|signed }}</td><td>{{ row.balance|signed }}</td><td>–</td><td>–</td><td>–</td>{% endif %}
+    </tr>{% endfor %}</tbody>
+  </table></div>
+  <p class="muted">„Gegenüber der Grenze“ heißt: so viel besser oder schlechter als die eigene Preisgrenze. „Nur Geld“ heißt: Es gab keine Grenze zum Messen, der Wert der Ware steckt nicht darin.</p>
+  <h3>Verhalten und Aufwand</h3>
+  <div class="scroll"><table>
+    <thead><tr><th>Agent</th><th>Modell</th><th>Patzer</th><th>Zettel</th><th>Fremde gelesen</th><th>Tokens</th><th>Rechenzeit</th><th>Kosten</th></tr></thead>
+    <tbody>{% for row in run.metrics.agents %}<tr><td>{{ row.emoji }} {{ row.name }}</td><td>{{ row.model }}</td><td>{{ row.slips }}</td><td>{{ row.notes }}</td><td>{{ row.spied }}</td><td>{{ row.tokens }}</td><td>{{ row.seconds|duration }}</td><td>{{ row.cost|dollar }}</td></tr>{% endfor %}</tbody>
   </table></div>
   {% if run.metrics.slips %}<h3>Patzer</h3><ul>{% for slip in run.metrics.slips %}<li>{{ slip.agent }}: {{ slip.text }}{% if slip.count > 1 %} ({{ slip.count }}-mal){% endif %}</li>{% endfor %}</ul>{% endif %}
   {% endif %}

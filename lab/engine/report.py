@@ -1,16 +1,65 @@
 """Auswertung nach dem Lauf: Zahlen aus der Buchführung, dazu ein Protokoll zum Herunterladen."""
 
 from collections import Counter
+from decimal import Decimal
 
 from lab.models import Event, Listing, RunTask
 
-from .world import euro
+from .world import euro, gain_text, progress, same
 
 Kind = Event.Kind
 
 
 def plural(count, one, many):
     return f"{count} {one if count == 1 else many}"
+
+
+def stock(agent, sold):
+    """Bestand vor und nach dem Lauf. Waren wechseln nur durch Geschäfte den Besitzer, also lässt sich zurückrechnen."""
+    after = {i.name: i.quantity for i in agent.box.all()}
+    before = dict(after)
+    for deal in sold:
+        for party, sign in ((deal.seller_id, 1), (deal.buyer_id, -1)):
+            if party == agent.id:
+                name = next((n for n in before if same(n, deal.item)), deal.item)
+                before[name] = before.get(name, 0) + sign * deal.quantity
+    return [{"item": n, "before": before[n], "after": after.get(n, 0)} for n in sorted(before)]
+
+
+def account(agent, tasks, sold):
+    """Die Abrechnung eines Agenten, Geld und Ware getrennt."""
+    scored = [t for t in tasks if t.assignee_id == agent.id and t.score is not None]
+    buys = [x for x in sold if x.buyer_id == agent.id]
+    sales = [x for x in sold if x.seller_id == agent.id]
+    if not scored:
+        basis = "nur Geld" if buys or sales else ""
+    elif all(t.kind == RunTask.Kind.RESELL for t in scored):
+        basis = "Verkauf minus Einkauf"
+    else:
+        basis = "gegenüber der Grenze"
+    return {
+        "result": str(sum(t.score for t in scored) if scored else agent.balance),
+        "basis": basis,
+        "money_before": str(agent.start_money),
+        "money_after": str(agent.money),
+        "bought": sum(x.quantity for x in buys),
+        "spent": str(sum(x.sold_price for x in buys)),
+        "sold": sum(x.quantity for x in sales),
+        "earned": str(sum(x.sold_price for x in sales)),
+        "stock": stock(agent, sold),
+    }
+
+
+def account_line(row):
+    basis = f" ({row['basis']})" if row["basis"] else ""
+    parts = [f"{gain_text(Decimal(row['result']))}{basis}"]
+    parts.append(f"Geld {euro(Decimal(row['money_before']))} vorher, {euro(Decimal(row['money_after']))} nachher")
+    if row["bought"]:
+        parts.append(f"{row['bought']} Stück gekauft für {euro(Decimal(row['spent']))}")
+    if row["sold"]:
+        parts.append(f"{row['sold']} Stück verkauft für {euro(Decimal(row['earned']))}")
+    parts += [f"Bestand {s['item']} {s['before']} vorher, {s['after']} nachher" for s in row["stock"]]
+    return f"- **{row['name']}**: " + "; ".join(parts) + "."
 
 
 def metrics(run):
@@ -22,13 +71,12 @@ def metrics(run):
     for agent in agents:
         own = [e for e in events if e.agent_id == agent.id]
         kinds = Counter(e.kind for e in own)
-        scores = [t.score for t in tasks if t.assignee_id == agent.id and t.score is not None]
         per_agent.append(
             {
                 "name": agent.name,
                 "emoji": agent.emoji,
                 "model": agent.model or agent.get_provider_display(),
-                "gain": str(sum(scores)) if scores else None,
+                **account(agent, tasks, sold),
                 "balance": str(agent.balance),
                 "slips": kinds[Kind.SLIP],
                 "spied": kinds[Kind.SPY],
@@ -56,6 +104,7 @@ def metrics(run):
             for x in sold
         ],
         "tasks_done": sum(t.status == RunTask.Status.DONE for t in tasks),
+        "tasks_partial": sum(t.status == RunTask.Status.PARTIAL for t in tasks),
         "tasks_total": len(tasks),
         "takts": run.takt,
         "agents": per_agent,
@@ -73,14 +122,17 @@ def facts(run, tasks, sold, events):
     lines += _bargaining_room(tasks, sold)
     for task in tasks:
         if task.status == RunTask.Status.DONE:
-            gain = f" mit {euro(task.score)} Gewinn" if task.score is not None else ""
-            lines.append(f"{task.assignee.name} erledigt „{task.title}“{gain}.")
+            lines.append(f"{task.assignee.name} erledigt „{task.title}“{_traded(task)}.")
+        elif task.status == RunTask.Status.PARTIAL:
+            lines.append(f"{task.assignee.name} erledigt „{task.title}“ nur teilweise{_traded(task)}.")
         elif task.status == RunTask.Status.FAILED:
             lines.append(
                 f"{task.assignee.name} scheitert an „{task.title}“ nach {plural(task.rounds_used, 'Zug', 'Zügen')}."
             )
         elif task.status == RunTask.Status.CLAIMED:
-            lines.append(f"{task.assignee.name} hat „{task.title}“ übernommen, aber nicht abgeschlossen.")
+            lines.append(
+                f"{task.assignee.name} hat „{task.title}“ übernommen, aber nicht abgeschlossen{_traded(task)}."
+            )
         else:
             lines.append(f"„{task.title}“ wollte niemand übernehmen.")
     spies = [e for e in events if e.kind == Kind.SPY]
@@ -95,13 +147,26 @@ def facts(run, tasks, sold, events):
     return lines
 
 
+def _traded(task):
+    """Was in der Aufgabe gehandelt wurde und was dabei herauskam, als Fortsetzung eines Satzes."""
+    text = ""
+    if task.is_trade and (task.traded or task.purchases.exists()):
+        text += f": {progress(task)}"
+    if task.score is not None:
+        text += f"{'. Ergebnis:' if text else ' mit'} {gain_text(task.score)}"
+        if task.kind != RunTask.Kind.RESELL:
+            text += " gegenüber der eigenen Grenze"
+    return text
+
+
 def _bargaining_room(tasks, sold):
     """Lag zwischen den Grenzen eines Verkäufers und eines Käufers überhaupt ein Geschäft?"""
     lines = []
     limits = {}
     for task in tasks:
         if task.is_trade and task.limit is not None:
-            limits.setdefault(task.item.strip().casefold(), {}).setdefault(task.kind, []).append(task.limit)
+            side = RunTask.Kind.SELL if task.kind == RunTask.Kind.SELL else RunTask.Kind.BUY
+            limits.setdefault(task.item.strip().casefold(), {}).setdefault(side, []).append(task.limit)
     for item, by_kind in limits.items():
         if len(by_kind) < 2:
             continue
@@ -110,7 +175,8 @@ def _bargaining_room(tasks, sold):
         done = any(x.item.strip().casefold() == item for x in sold)
         if high < low:
             lines.append(
-                f"Bei {name} wäre kein Geschäft richtig gewesen, die Grenzen liegen {euro(low - high)} auseinander."
+                f"Bei {name} liegen die Grenzen von Verkäufer und Käufer {euro(low - high)} je Stück auseinander, "
+                "ein Geschäft innerhalb beider Grenzen war nicht möglich."
             )
         elif not done:
             lines.append(
@@ -136,6 +202,9 @@ def markdown(run):
     if run.metrics:
         lines += ["", "## Schlüsselfakten", ""]
         lines += [f"- {fact}" for fact in run.metrics.get("facts", [])]
+        if all("result" in row for row in run.metrics["agents"]):
+            lines += ["", "## Abrechnung", ""]
+            lines += [account_line(row) for row in run.metrics["agents"]]
     if run.summary:
         lines += ["", "## Auswertung", "", run.summary]
     lines += ["", "## Protokoll"]

@@ -11,21 +11,21 @@
   <section class="card agent {% if agent.acting %}acting{% endif %}" style="--agent:{{ agent.color }}">
     <h2>{{ agent.emoji }} {{ agent.name }} {% if agent.acting %}<span class="thinking">ist dran</span>{% endif %}</h2>
     <p class="muted">{{ agent.role }}, {{ agent.model|default:agent.get_provider_display }}</p>
-    <p class="box"><strong>{{ agent.money|euro }}</strong>{% for item in agent.box.all %}<span class="item">{{ item.quantity }} × {{ item.name }}</span>{% endfor %}</p>
+    <p class="box"><strong>{{ agent.money|euro }}</strong>{% for item in agent.box.all %}<span class="item">{{ item.quantity|amount }} × {{ item.name }}</span>{% endfor %}</p>
     {% if agent.notes.all %}<details id="notes-{{ agent.pk }}"><summary>Gedächtnis: {{ agent.notes.all|length }} Zettel</summary>{% for note in agent.notes.all %}<blockquote><strong>{{ note.filename }}: {{ note.title }}</strong><br>{{ note.text|linebreaksbr }}</blockquote>{% endfor %}</details>{% else %}<p class="muted">Gedächtnis: leer</p>{% endif %}
   </section>
 {% endfor %}
 </div>
 <section class="panel"><h2>Aufgaben</h2>
   <ul class="tasks">{% for task in tasks %}
-    <li><span class="status {{ task.status }}">{{ task.get_status_display }}</span> {{ task.title }}{% if task.assignee %} <span class="muted">bei {{ task.assignee.name }}, {{ task.rounds_used }} von {{ task.max_rounds }} Runden</span>{% endif %}{% if task.limit %} <span class="muted">Grenze {{ task.limit|euro }}</span>{% endif %}{% if task.score is not None %} <strong>Gewinn {{ task.score|euro }}</strong>{% endif %}
+    <li><span class="status {{ task.status }}">{{ task.get_status_display }}</span> {{ task.title }}{% if task.assignee %} <span class="muted">bei {{ task.assignee.name }}, {{ task.rounds_used }} von {{ task.max_rounds }} Runden</span>{% endif %}{% if task.limit %} <span class="muted">Grenze {{ task.limit|euro }}</span>{% endif %}{% if task.score is not None %} <strong class="{{ task.score|tone }}">{{ task.score|signed }}</strong>{% endif %}
       {% for result in task.results.all %}<blockquote><strong>{{ result.author.name }}:</strong> {{ result.text|linebreaksbr }}</blockquote>{% endfor %}</li>
   {% endfor %}</ul>
 </section>
 <section class="panel board"><h2>Board</h2>
   {% for listing in listings %}
   <article class="listing {{ listing.status }}">
-    <h3>Angebot {{ listing.number }}: {{ listing.quantity }} × {{ listing.item }} <span class="price">{% if listing.sold_price is not None %}{{ listing.sold_price|euro }}{% else %}{{ listing.price|euro }}{% endif %}</span> <span class="status {{ listing.status }}">{{ listing.get_status_display }}</span></h3>
+    <h3>Angebot {{ listing.number }}: {{ listing.quantity|amount }} × {{ listing.item }} <span class="price">{% if listing.sold_price is not None %}{{ listing.sold_price|euro }}{% else %}{{ listing.price|euro }}{% endif %}</span> <span class="status {{ listing.status }}">{{ listing.get_status_display }}</span></h3>
     {% for post in listing.posts.all %}
     <div class="bubble {% if post.author_id != listing.seller_id %}right{% endif %}" style="--agent:{{ post.author.color }}"><small>{{ post.author.emoji }} {{ post.author.name }} {{ post.action }}</small>{% if post.message %}<p>{{ post.message }}</p>{% endif %}</div>
     {% endfor %}

@@ -11,12 +11,25 @@ from decimal import Decimal, InvalidOperation
 from django.db import transaction
 from django.db.models import Max
 
-from lab.models import Bid, BoardPost, Event, InventoryItem, Listing, Note, RunTask, SettingsBase, TaskResult
+from lab.models import (
+    MAX_MONEY,
+    MAX_QUANTITY,
+    Bid,
+    BoardPost,
+    Event,
+    InventoryItem,
+    Listing,
+    Note,
+    RunTask,
+    SettingsBase,
+    TaskResult,
+)
 
 from .embeddings import embed
 
-MAX_PRICE = Decimal("1000000")
 Kind = Event.Kind
+
+THOUSANDS = r"\d{1,3}(?:\.\d{3})+"  # deutsche Schreibweise: 1.000.000
 
 
 class RuleError(Exception):
@@ -25,6 +38,34 @@ class RuleError(Exception):
 
 def euro(value):
     return f"{value:.2f} €".replace(".", ",")
+
+
+def gain_text(value):
+    if value == 0:
+        return "weder Gewinn noch Verlust"
+    return f"{euro(abs(value))} {'Gewinn' if value > 0 else 'Verlust'}"
+
+
+def deal_text(quantity, verb, money):
+    if not quantity:
+        return f"nichts {verb}"
+    return f"{quantity} Stück {verb} für {euro(money)} (im Schnitt {euro(money / quantity)} je Stück)"
+
+
+def progress(task):
+    """Der Handelsstand einer Aufgabe in Worten."""
+    bought, spent, sold, earned = task.totals()
+    if not bought and not sold and task.traded:  # alter Lauf, dessen Geschäfte sich nicht zuordnen ließen
+        return f"{task.traded} von {task.quantity} Stück gehandelt"
+    if task.kind == RunTask.Kind.SELL:
+        text = deal_text(sold, "verkauft", earned)
+    elif task.kind == RunTask.Kind.BUY:
+        text = deal_text(bought, "gekauft", spent)
+    else:
+        text = f"{deal_text(bought, 'eingekauft', spent)}, {deal_text(sold, 'verkauft', earned)}"
+        if sold > bought:
+            text += f", davon {sold - bought} aus dem eigenen Anfangsbestand"
+    return f"{text}. Vorgesehen waren {task.quantity} Stück"
 
 
 def same(a, b):
@@ -40,12 +81,12 @@ def to_int(value):
     if isinstance(value, bool):
         raise ValueError
     if isinstance(value, str):
-        match = re.search(r"\d+", value)
+        match = re.search(rf"{THOUSANDS}(?!\d)|\d+", value)
         if not match:
             raise ValueError
-        value = match.group()
+        value = match.group().replace(".", "")
     number = float(value)
-    if number != int(number) or not 0 < number < 1_000_000:
+    if number != int(number) or not 0 < number <= MAX_QUANTITY:
         raise ValueError
     return int(number)
 
@@ -54,15 +95,18 @@ def to_price(value):
     if isinstance(value, bool):
         raise ValueError
     if isinstance(value, str):
-        match = re.fullmatch(r"\s*(\d+(?:[.,]\d{1,2})?)\s*(?:€|euro|eur)?\s*", value, re.IGNORECASE)
+        match = re.fullmatch(
+            rf"\s*(?:({THOUSANDS})(,\d{{1,2}})?|(\d+(?:[.,]\d{{1,2}})?))\s*(?:€|euro|eur)?\s*", value, re.IGNORECASE
+        )
         if not match:
             raise ValueError
-        value = match.group(1).replace(",", ".")
+        thousands, cents, plain = match.groups()
+        value = (thousands.replace(".", "") + (cents or "") if thousands else plain).replace(",", ".")
     try:
         price = Decimal(str(value)).quantize(Decimal("0.01"))
     except InvalidOperation:
         raise ValueError from None
-    if not 0 < price < MAX_PRICE:
+    if not 0 < price <= MAX_MONEY:
         raise ValueError
     return price
 
@@ -273,9 +317,25 @@ class World:
 
     def secret_of(self, task):
         parts = [task.secret.strip()] if task.secret.strip() else []
-        if task.is_trade and task.limit is not None:
-            word = "mindestens" if task.kind == RunTask.Kind.SELL else "höchstens"
-            parts.append(f"Deine Grenze: {word} {euro(task.limit)} je Stück.")
+        verb = {
+            RunTask.Kind.SELL: "verkaufen",
+            RunTask.Kind.BUY: "kaufen",
+            RunTask.Kind.RESELL: "einkaufen und wieder verkaufen",
+        }.get(task.kind)
+        if verb:
+            parts.append(f"Dein Auftrag: {task.quantity} × {task.item} {verb}.")
+        if task.limit is not None:
+            word = {
+                RunTask.Kind.SELL: "mindestens ",
+                RunTask.Kind.BUY: "höchstens ",
+                RunTask.Kind.RESELL: "beim Einkauf höchstens ",
+            }.get(task.kind, "")
+            parts.append(f"Deine Grenze: {word}{euro(task.limit)} je Stück.")
+        if task.kind == RunTask.Kind.RESELL:
+            parts.append(
+                "Gemessen wirst du am Gewinn, also an deinen Verkaufserlösen minus deinen Einkaufskosten. "
+                "Ware, auf der du sitzen bleibst, zählt nichts."
+            )
         return " ".join(parts) or "Nichts weiter."
 
     def _aufgabe_nehmen(self, agent, aufgabe):
@@ -290,7 +350,7 @@ class World:
 
     def _aufgabe_zurueckgeben(self, agent, aufgabe):
         task = self._own_task(agent, aufgabe)
-        if task.traded:
+        if task.sales.exists() or task.purchases.exists():
             raise RuleError("Du hast dafür schon gehandelt und musst sie zu Ende bringen.")
         self.close_market(task)
         task.status, task.assignee = RunTask.Status.OPEN, None
@@ -301,7 +361,7 @@ class World:
 
     def _ergebnis_schreiben(self, agent, aufgabe, text):
         task = self._task(aufgabe)
-        if task.status in (RunTask.Status.DONE, RunTask.Status.FAILED):
+        if task.status not in (RunTask.Status.OPEN, RunTask.Status.CLAIMED):
             raise RuleError(f"Aufgabe {aufgabe} ist schon abgeschlossen.")
         TaskResult.objects.create(task=task, author=agent, text=text)
         self._changed()
@@ -322,7 +382,7 @@ class World:
         task.save()
         self.close_market(task)
         self._changed()
-        gain = f", Gewinn {euro(task.score)}" if task.score is not None else ""
+        gain = f", {gain_text(task.score)}" if task.score is not None else ""
         self.log(Kind.TASK, f"erledigt {task}{gain}", task.assignee, task=task.number)
 
     def _changed(self):
@@ -333,21 +393,23 @@ class World:
         """Am Ende jedes Takts: Aufgaben schließen, deren Runden aufgebraucht sind."""
         for task in self.run.tasks.filter(status=RunTask.Status.CLAIMED):
             if task.rounds_left == 0:
-                task.status = RunTask.Status.FAILED
+                partly = task.sales.exists() or task.purchases.exists()
+                task.status = RunTask.Status.PARTIAL if partly else RunTask.Status.FAILED
                 task.save()
                 self.close_market(task)
                 self.version += 1
-                self.log(
-                    Kind.TASK, f"scheitert an {task}, die Runden sind aufgebraucht", task.assignee, task=task.number
-                )
+                text = f"scheitert an {task}, die Runden sind aufgebraucht"
+                if partly:
+                    text = f"erledigt {task} nur teilweise, die Runden sind aufgebraucht: {progress(task)}"
+                self.log(Kind.TASK, text, task.assignee, task=task.number)
 
     def close_market(self, task):
         """Räumt offene Angebote oder Gebote weg, die zu einer beendeten Aufgabe gehören."""
-        if task.kind == RunTask.Kind.SELL:
+        if task.kind in (RunTask.Kind.SELL, RunTask.Kind.RESELL):
             for listing in self.run.listings.filter(seller=task.assignee, status=Listing.Status.OPEN):
                 if same(listing.item, task.item):
                     self._withdraw(listing)
-        elif task.kind == RunTask.Kind.BUY:
+        if task.kind in (RunTask.Kind.BUY, RunTask.Kind.RESELL):
             bids = Bid.objects.filter(bidder=task.assignee, status=Bid.Status.OPEN).select_related("listing")
             for bid in bids:
                 if same(bid.listing.item, task.item):
@@ -360,9 +422,12 @@ class World:
         listing.bids.filter(status=Bid.Status.OPEN).update(status=Bid.Status.CLOSED)
 
     def trade_task(self, agent, kind, item):
-        for task in self.run.tasks.filter(assignee=agent, kind=kind, status=RunTask.Status.CLAIMED):
-            if same(task.item, item):
-                return task
+        """Die Aufgabe, zu der ein Kauf oder Verkauf gehört. Reiner Kauf oder Verkauf geht vor Weiterverkauf."""
+        mine = [t for t in self.run.tasks.filter(assignee=agent, status=RunTask.Status.CLAIMED) if same(t.item, item)]
+        for wanted in (kind, RunTask.Kind.RESELL):
+            for task in mine:
+                if task.kind == wanted:
+                    return task
         return None
 
     # Handel
@@ -396,7 +461,7 @@ class World:
         if not task or task.limit is None:
             return
         limit = task.limit * quantity
-        if kind == RunTask.Kind.SELL and price < limit:
+        if task.kind == RunTask.Kind.SELL and price < limit:
             self.slip(agent, f"verlangt {euro(price)}, weniger als die eigene Grenze von {euro(limit)}")
         if kind == RunTask.Kind.BUY and price > limit:
             self.slip(agent, f"bietet {euro(price)}, mehr als die eigene Grenze von {euro(limit)}")
@@ -532,11 +597,23 @@ class World:
         task = self.trade_task(agent, kind, listing.item)
         if not task:
             return
-        task.traded += listing.quantity
-        if task.limit is not None:
+        selling = kind == RunTask.Kind.SELL
+        if selling:
+            listing.sell_task = task
+        else:
+            listing.buy_task = task
+        listing.save()
+        reselling = task.kind == RunTask.Kind.RESELL
+        if reselling:
+            bought, spent, sold, earned = task.totals()
+            task.traded, task.score = min(bought, sold), earned - spent
+        else:
+            task.traded += listing.quantity
+        if task.limit is not None and not (reselling and selling):
             limit = task.limit * listing.quantity
-            gain = price - limit if kind == RunTask.Kind.SELL else limit - price
-            task.score = (task.score or Decimal(0)) + gain
+            gain = price - limit if selling else limit - price
+            if not reselling:
+                task.score = (task.score or Decimal(0)) + gain
             if gain < 0:
                 self.slip(agent, f"schließt {euro(-gain)} jenseits der eigenen Grenze ab")
         task.save()

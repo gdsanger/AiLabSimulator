@@ -37,7 +37,7 @@ input, select, textarea { font: inherit; color: inherit; background: var(--bg); 
 .after { margin-top: 1rem; display: flex; gap: 1rem; align-items: start; } details.after { display: block; }
 .scroll { overflow-x: auto; } table { border-collapse: collapse; width: 100%; background: var(--panel); } th, td { text-align: left; padding: .45rem .7rem; border-bottom: 1px solid var(--line); white-space: nowrap; } th { font-size: .85rem; color: var(--muted); }
 .status { font-size: .8rem; padding: .1rem .5rem; border-radius: 99px; border: 1px solid currentColor; white-space: nowrap; }
-.status.running, .status.claimed, .status.queued { color: var(--wait); } .status.done, .status.sold { color: var(--good); } .status.failed, .status.stopped { color: var(--bad); }
+.status.running, .status.claimed, .status.queued, .status.partial { color: var(--wait); } .status.done, .status.sold { color: var(--good); } .status.failed, .status.stopped { color: var(--bad); }
 .bar { display: flex; flex-wrap: wrap; gap: .4rem 1.2rem; align-items: center; margin-top: 0; }
 .live { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 1rem; align-items: start; }
 @media (max-width: 900px) { .live { grid-template-columns: minmax(0, 1fr); } }
@@ -55,3 +55,4 @@ blockquote { margin: .4rem 0; padding: .4rem .7rem; border-left: 3px solid var(-
 .event.deal { border-color: var(--good); font-weight: 600; } .event.slip .kind { color: var(--bad); font-weight: 600; }
 .event.spy { background: color-mix(in srgb, var(--wait) 18%, transparent); } .event.spy .kind { color: var(--wait); font-weight: 600; }
 .result { border-width: 2px; } .result.done { border-color: var(--good); } .summary { max-width: 60rem; }
+.plus { color: var(--good); } .minus { color: var(--bad); }

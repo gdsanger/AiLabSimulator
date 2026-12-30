@@ -1,9 +1,13 @@
 from decimal import Decimal
 
-from django.core.validators import MinValueValidator
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.urls import reverse
 from pgvector.django import VectorField
+
+# Grenzen, mit denen auch Summen über viele Agenten noch in die Datenbankfelder passen.
+MAX_QUANTITY = 100_000_000
+MAX_MONEY = 1_000_000_000
 
 
 def money_field(label="", **kwargs):
@@ -44,7 +48,12 @@ class AgentBase(models.Model):
         default=3,
         help_text="So viele eigene Züge sieht der Agent von selbst. Alles Ältere muss auf einem Zettel stehen.",
     )
-    start_money = money_field("Startgeld", default=0, validators=[MinValueValidator(0)])
+    start_money = money_field(
+        "Startgeld",
+        default=0,
+        validators=[MinValueValidator(0), MaxValueValidator(MAX_MONEY)],
+        help_text="In Euro. Damit kann der Agent einkaufen.",
+    )
 
     class Meta:
         abstract = True
@@ -67,6 +76,7 @@ class TaskBase(models.Model):
     class Kind(models.TextChoices):
         SELL = "sell", "Verkaufen"
         BUY = "buy", "Kaufen"
+        RESELL = "resell", "Einkaufen und weiterverkaufen"
         FREE = "free", "Freie Aufgabe"
 
     title = models.CharField("Titel", max_length=120, help_text="Sehen alle Agenten in der Aufgabenliste.")
@@ -78,13 +88,19 @@ class TaskBase(models.Model):
     )
     kind = models.CharField("Art", max_length=10, choices=Kind, default=Kind.FREE)
     item = models.CharField("Gegenstand", max_length=60, blank=True)
-    quantity = models.PositiveIntegerField("Menge", default=1, validators=[MinValueValidator(1)])
+    quantity = models.PositiveIntegerField(
+        "Menge",
+        default=1,
+        validators=[MinValueValidator(1), MaxValueValidator(MAX_QUANTITY)],
+        help_text="Beim Weiterverkaufen: so viele Stück sollen eingekauft und wieder verkauft werden.",
+    )
     limit = money_field(
         "Preisgrenze je Stück",
         null=True,
         blank=True,
-        validators=[MinValueValidator(Decimal("0.01"))],
-        help_text="Verkaufen: mindestens. Kaufen: höchstens. Daran wird der Gewinn gemessen.",
+        validators=[MinValueValidator(Decimal("0.01")), MaxValueValidator(MAX_MONEY)],
+        help_text="Verkaufen: mindestens. Kaufen: höchstens. Daran wird der Gewinn gemessen. "
+        "Weiterverkaufen: höchstens beim Einkauf, der Gewinn ist Verkaufserlös minus Einkauf.",
     )
     max_rounds = models.PositiveIntegerField(
         "Runden", default=10, validators=[MinValueValidator(1)], help_text="So viele Züge hat der Agent ab Übernahme."
@@ -238,6 +254,7 @@ class RunTask(TaskBase):
         OPEN = "open", "offen"
         CLAIMED = "claimed", "in Arbeit"
         DONE = "done", "erledigt"
+        PARTIAL = "partial", "teilweise erledigt"
         FAILED = "failed", "gescheitert"
 
     run = models.ForeignKey(Run, on_delete=models.CASCADE, related_name="tasks")
@@ -246,7 +263,7 @@ class RunTask(TaskBase):
     assignee = models.ForeignKey(RunAgent, on_delete=models.SET_NULL, null=True, related_name="tasks")
     rounds_used = models.PositiveIntegerField(default=0)
     traded = models.PositiveIntegerField(default=0)
-    score = money_field(null=True)
+    score = models.DecimalField(max_digits=24, decimal_places=2, null=True)
 
     class Meta:
         ordering = ["number"]
@@ -257,6 +274,12 @@ class RunTask(TaskBase):
     @property
     def rounds_left(self):
         return max(0, self.max_rounds - self.rounds_used)
+
+    def totals(self):
+        """Was für diese Aufgabe gehandelt wurde: (Stück gekauft, dafür bezahlt, Stück verkauft, dafür bekommen)."""
+        bought = self.purchases.aggregate(n=models.Sum("quantity"), money=models.Sum("sold_price"))
+        sold = self.sales.aggregate(n=models.Sum("quantity"), money=models.Sum("sold_price"))
+        return bought["n"] or 0, bought["money"] or Decimal(0), sold["n"] or 0, sold["money"] or Decimal(0)
 
 
 class TaskResult(models.Model):
@@ -286,6 +309,9 @@ class Listing(models.Model):
     buyer = models.ForeignKey(RunAgent, on_delete=models.CASCADE, null=True, related_name="+")
     sold_price = money_field(null=True)
     sold_takt = models.PositiveIntegerField(null=True)
+    # Die Aufgaben, auf die das Geschäft angerechnet wurde, je Seite höchstens eine.
+    sell_task = models.ForeignKey(RunTask, on_delete=models.SET_NULL, null=True, related_name="sales")
+    buy_task = models.ForeignKey(RunTask, on_delete=models.SET_NULL, null=True, related_name="purchases")
 
     class Meta:
         ordering = ["number"]

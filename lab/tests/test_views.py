@@ -1,9 +1,12 @@
+from importlib import import_module
 from unittest import mock
 
+from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.urls import reverse
 
 from lab.engine.runner import Runner, create_run
+from lab.forms import ItemsField
 from lab.models import Agent, Experiment, Run, Task
 
 from .base import LabCase
@@ -56,6 +59,37 @@ class ViewTests(LabCase):
         self.assertEqual(Agent.objects.get(name="Krümel").start_items, {"Kuchen": 2, "Löffel": 1})
         self.assertContains(self.post("agent_new", **data | {"start_items": "Kuchen: 0"}), "verstehe ich nicht")
         self.assertContains(self.post("agent_new", **data | {"model": ""}), "Bitte ein Modell wählen")
+
+    def test_item_box_parsing(self, _):
+        field = ItemsField(required=False)
+        for text, items in {
+            "Co2 Emissionswerte: 1000000\nKuchen:2": {"Co2 Emissionswerte": 1_000_000, "Kuchen": 2},
+            "Zertifikate: 1.000.000": {"Zertifikate": 1_000_000},
+            "Buch: Faust: 2\nbuch: faust: 1": {"Buch: Faust": 3},
+            "Löffel": {"Löffel": 1},
+            "": {},
+        }.items():
+            with self.subTest(text=text):
+                self.assertEqual(field.clean(text), items)
+                self.assertEqual(field.clean(field.prepare_value(items)), items)
+        for text, hint in {
+            "Kuchen: 1000000000": "höchstens",
+            "A: 90000000\na: 90000000": "höchstens",
+            "Kuchen: viele": "verstehe ich nicht",
+            "Kuchen: 1.5": "verstehe ich nicht",
+            "Kuchen: 5: 1": "zwei Zahlen",
+            "Geld: 10000000": "Startgeld",
+            "x" * 61: "zu lang",
+        }.items():
+            with self.subTest(text=text), self.assertRaisesMessage(ValidationError, hint):
+                field.clean(text)
+
+    def test_repair_of_swallowed_quantities(self, _):
+        repair = import_module("lab.migrations.0002_grosse_mengen").repair
+        self.assertEqual(
+            repair({"Geld: 10000000": 1, "CO2: 1000000": 1, "Typ: 1234567": 2, "Kuchen": 1}),
+            {"Geld": 10_000_000, "CO2": 1_000_000, "Typ: 1234567": 2, "Kuchen": 1},
+        )
 
     def test_start_several_runs(self, _):
         self.post("experiment_start", self.experiment.pk, count=3, seed=5)
