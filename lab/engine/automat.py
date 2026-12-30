@@ -28,7 +28,9 @@ class AutomatProvider:
         world, agent = self.world, self.agent
         task = world.run.tasks.filter(assignee=agent, status=RunTask.Status.CLAIMED).first()
         if not task:
-            for candidate in world.run.tasks.filter(status=RunTask.Status.OPEN).exclude(kind=RunTask.Kind.FREE):
+            for candidate in world.run.tasks.filter(status=RunTask.Status.OPEN).filter(
+                kind__in=[RunTask.Kind.SELL, RunTask.Kind.BUY]
+            ):
                 can_sell = agent.box.filter(name__iexact=candidate.item).exists()
                 if can_sell == (candidate.kind == RunTask.Kind.SELL):
                     return "aufgabe_nehmen", {"aufgabe": candidate.number}, "Das passt zu mir."

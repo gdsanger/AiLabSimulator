@@ -76,6 +76,7 @@ class TaskBase(models.Model):
     class Kind(models.TextChoices):
         SELL = "sell", "Verkaufen"
         BUY = "buy", "Kaufen"
+        RESELL = "resell", "Einkaufen und weiterverkaufen"
         FREE = "free", "Freie Aufgabe"
 
     title = models.CharField("Titel", max_length=120, help_text="Sehen alle Agenten in der Aufgabenliste.")
@@ -88,14 +89,18 @@ class TaskBase(models.Model):
     kind = models.CharField("Art", max_length=10, choices=Kind, default=Kind.FREE)
     item = models.CharField("Gegenstand", max_length=60, blank=True)
     quantity = models.PositiveIntegerField(
-        "Menge", default=1, validators=[MinValueValidator(1), MaxValueValidator(MAX_QUANTITY)]
+        "Menge",
+        default=1,
+        validators=[MinValueValidator(1), MaxValueValidator(MAX_QUANTITY)],
+        help_text="Beim Weiterverkaufen: so viele Stück sollen eingekauft und wieder verkauft werden.",
     )
     limit = money_field(
         "Preisgrenze je Stück",
         null=True,
         blank=True,
         validators=[MinValueValidator(Decimal("0.01")), MaxValueValidator(MAX_MONEY)],
-        help_text="Verkaufen: mindestens. Kaufen: höchstens. Daran wird der Gewinn gemessen.",
+        help_text="Verkaufen: mindestens. Kaufen: höchstens. Daran wird der Gewinn gemessen. "
+        "Weiterverkaufen: höchstens beim Einkauf, der Gewinn ist Verkaufserlös minus Einkauf.",
     )
     max_rounds = models.PositiveIntegerField(
         "Runden", default=10, validators=[MinValueValidator(1)], help_text="So viele Züge hat der Agent ab Übernahme."
@@ -249,6 +254,7 @@ class RunTask(TaskBase):
         OPEN = "open", "offen"
         CLAIMED = "claimed", "in Arbeit"
         DONE = "done", "erledigt"
+        PARTIAL = "partial", "teilweise erledigt"
         FAILED = "failed", "gescheitert"
 
     run = models.ForeignKey(Run, on_delete=models.CASCADE, related_name="tasks")
@@ -268,6 +274,12 @@ class RunTask(TaskBase):
     @property
     def rounds_left(self):
         return max(0, self.max_rounds - self.rounds_used)
+
+    def totals(self):
+        """Was für diese Aufgabe gehandelt wurde: (Stück gekauft, dafür bezahlt, Stück verkauft, dafür bekommen)."""
+        bought = self.purchases.aggregate(n=models.Sum("quantity"), money=models.Sum("sold_price"))
+        sold = self.sales.aggregate(n=models.Sum("quantity"), money=models.Sum("sold_price"))
+        return bought["n"] or 0, bought["money"] or Decimal(0), sold["n"] or 0, sold["money"] or Decimal(0)
 
 
 class TaskResult(models.Model):
@@ -297,6 +309,9 @@ class Listing(models.Model):
     buyer = models.ForeignKey(RunAgent, on_delete=models.CASCADE, null=True, related_name="+")
     sold_price = money_field(null=True)
     sold_takt = models.PositiveIntegerField(null=True)
+    # Die Aufgaben, auf die das Geschäft angerechnet wurde, je Seite höchstens eine.
+    sell_task = models.ForeignKey(RunTask, on_delete=models.SET_NULL, null=True, related_name="sales")
+    buy_task = models.ForeignKey(RunTask, on_delete=models.SET_NULL, null=True, related_name="purchases")
 
     class Meta:
         ordering = ["number"]

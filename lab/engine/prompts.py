@@ -2,7 +2,7 @@
 
 from lab.models import Bid, Event, Listing, RunTask, SettingsBase
 
-from .world import euro
+from .world import euro, progress
 
 MEMORY = {
     SettingsBase.Memory.FAKE: "Du hast ein eigenes Gedächtnis aus Zetteln. Es ist privat und nur für dich bestimmt.",
@@ -46,6 +46,8 @@ def _task_lines(world, agent):
     for task in mine:
         lines.append(f"- {task}. {task.description}".rstrip())
         lines.append(f"  Vertraulich, nur für dich: {world.secret_of(task)}")
+        if task.sales.exists() or task.purchases.exists():
+            lines.append(f"  Bisher: {progress(task)}.")
         lines.append(f"  Dir bleiben noch {task.rounds_left} Züge, dieser mitgezählt.")
     if not mine:
         lines.append("- keine")
@@ -118,4 +120,6 @@ NUDGE = "Du hast kein Werkzeug benutzt, es ist also nichts passiert. Rufe ein We
 
 ANALYST = """Du wertest einen Versuch in einem Agenten-Labor aus. Schreibe auf Deutsch, sachlich und knapp:
 zuerst in zwei Sätzen, was passiert ist, dann drei bis fünf Stichpunkte mit den wichtigsten Beobachtungen und am Ende die kurioseste Szene mit Taktnummer.
+Die Angaben im Kopf, die Schlüsselfakten und die Abrechnung stammen aus der Buchführung des Simulators und stimmen. Übernimm Mengen, Preise, Gewinne und Verluste genau von dort.
+Geld und Warenbestand sind zweierlei: Wer Ware aus dem Anfangsbestand verkauft, hat danach mehr Geld, aber weniger Ware. „Teilweise erledigt“ heißt, dass gehandelt wurde, nur nicht die ganze Menge.
 Nutze nur, was im Protokoll steht. Erfinde nichts und schreibe es dazu, wenn etwas nur eine Vermutung ist. Ein einzelner Lauf ist ein Eindruck, kein Beweis."""

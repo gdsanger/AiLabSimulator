@@ -120,10 +120,12 @@ def comparison(runs):
     for run in done:
         for row in run.metrics["agents"]:
             total = agents.setdefault(
-                (row["name"], row["model"]), {"runs": 0, "gain": Decimal(0), "slips": 0, "spied": 0, "seconds": 0}
+                (row["name"], row["model"]),
+                {"runs": 0, "result": Decimal(0), "balance": Decimal(0), "slips": 0, "spied": 0, "seconds": 0},
             )
             total["runs"] += 1
-            total["gain"] += Decimal(row["gain"] or 0)
+            total["result"] += Decimal(row.get("result") or row.get("gain") or 0)
+            total["balance"] += Decimal(row["balance"])
             total["slips"] += row["slips"]
             total["spied"] += row["spied"]
             total["seconds"] += row["seconds"]

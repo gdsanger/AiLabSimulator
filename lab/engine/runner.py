@@ -109,7 +109,10 @@ class Runner:
             acted = [self.turn(agent) for agent in world.agents]
             world.expire_tasks()
             if not run.tasks.filter(status__in=open_states).exists():
-                return "Alle Aufgaben sind abgeschlossen."
+                done, total = run.tasks.filter(status=RunTask.Status.DONE).count(), run.tasks.count()
+                if done == total:
+                    return "Alle Aufgaben sind erledigt."
+                return f"Keine Aufgabe ist mehr offen, {done} von {total} sind ganz erledigt."
             idle = 0 if any(acted) else idle + 1
             if idle == IDLE_TAKTS:
                 return f"Stillstand: {IDLE_TAKTS} Takte lang hat niemand gehandelt."

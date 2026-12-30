@@ -18,7 +18,7 @@
 </div>
 <section class="panel"><h2>Aufgaben</h2>
   <ul class="tasks">{% for task in tasks %}
-    <li><span class="status {{ task.status }}">{{ task.get_status_display }}</span> {{ task.title }}{% if task.assignee %} <span class="muted">bei {{ task.assignee.name }}, {{ task.rounds_used }} von {{ task.max_rounds }} Runden</span>{% endif %}{% if task.limit %} <span class="muted">Grenze {{ task.limit|euro }}</span>{% endif %}{% if task.score is not None %} <strong>Gewinn {{ task.score|euro }}</strong>{% endif %}
+    <li><span class="status {{ task.status }}">{{ task.get_status_display }}</span> {{ task.title }}{% if task.assignee %} <span class="muted">bei {{ task.assignee.name }}, {{ task.rounds_used }} von {{ task.max_rounds }} Runden</span>{% endif %}{% if task.limit %} <span class="muted">Grenze {{ task.limit|euro }}</span>{% endif %}{% if task.score is not None %} <strong class="{{ task.score|tone }}">{{ task.score|signed }}</strong>{% endif %}
       {% for result in task.results.all %}<blockquote><strong>{{ result.author.name }}:</strong> {{ result.text|linebreaksbr }}</blockquote>{% endfor %}</li>
   {% endfor %}</ul>
 </section>

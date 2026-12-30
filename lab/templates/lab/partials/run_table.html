@@ -9,7 +9,7 @@
       <td><span class="status {{ run.status }}">{{ run.get_status_display }}</span></td>
       <td>{{ run.seed }}</td><td>{{ run.takt }}</td>
       <td>{% for deal in run.metrics.deals %}{{ deal.price|euro }}{% if not forloop.last %}, {% endif %}{% empty %}–{% endfor %}</td>
-      <td>{% if run.metrics %}{{ run.metrics.tasks_done }} von {{ run.metrics.tasks_total }}{% else %}–{% endif %}</td>
+      <td>{% if run.metrics %}{{ run.metrics.tasks_done }} von {{ run.metrics.tasks_total }}{% if run.metrics.tasks_partial %}, {{ run.metrics.tasks_partial }} teilweise{% endif %}{% else %}–{% endif %}</td>
       <td>{{ run.metrics.spied|default_if_none:"–"|default:"0" }}</td>
       <td>{{ run.seconds|duration }}</td><td>{{ run.cost|dollar }}</td>
     </tr>
