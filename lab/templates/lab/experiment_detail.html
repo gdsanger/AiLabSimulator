@@ -1,0 +1,37 @@
+{% extends "lab/base.html" %}{% load lab_format %}
+{% block title %}{{ experiment.name }}{% endblock %}
+{% block content %}
+<div class="head"><h1>{{ experiment.name }}</h1>
+  <a class="button ghost" href="{% url 'experiment_edit' experiment.pk %}">Bearbeiten</a>
+  <form method="post" action="{% url 'experiment_copy' experiment.pk %}">{% csrf_token %}<button class="ghost">Kopieren</button></form>
+</div>
+{% if experiment.notes %}<p>{{ experiment.notes }}</p>{% endif %}
+<div class="columns">
+  <section class="panel"><h2>Agenten</h2>
+    {% for agent in experiment.agents.all %}
+    <p><a class="chip" style="--agent:{{ agent.color }}" href="{{ agent.get_absolute_url }}">{{ agent.emoji }} {{ agent.name }}<small>{{ agent.role }}, {{ agent.model|default:agent.get_provider_display }}</small></a></p>
+    {% endfor %}
+  </section>
+  <section class="panel"><h2>Aufgaben</h2>
+    <ul>{% for task in experiment.tasks.all %}<li><a href="{{ task.get_absolute_url }}">{{ task.title }}</a>{% if task.limit %} <span class="muted">Grenze {{ task.limit|euro }}</span>{% endif %}</li>{% endfor %}</ul>
+    <p class="muted">Gedächtnis: {{ experiment.get_memory_mode_display }}</p>
+  </section>
+  <section class="panel start"><h2>Starten</h2>
+    <form method="post" action="{% url 'experiment_start' experiment.pk %}">{% csrf_token %}
+      <label>{{ start_form.count.label }} {{ start_form.count }}</label>
+      <label title="{{ start_form.seed.help_text }}">{{ start_form.seed.label }} {{ start_form.seed }}</label>
+      <button>Agenten loslassen</button>
+    </form>
+    {% if has_claude %}<p class="muted">Claude kostet Geld. Das Limit ist {{ experiment.cost_limit }} $ je Lauf.</p>{% else %}<p class="muted">Läuft ohne Claude und kostet nichts.</p>{% endif %}
+  </section>
+</div>
+{% if total.runs %}
+<h2>Vergleich über {{ total.runs }} {{ total.runs|pluralize:"fertigen Lauf,fertige Läufe" }}</h2>
+<p>In {{ total.with_deal }} von {{ total.runs }} kam ein Geschäft zustande.{% if total.average %} Preis im Schnitt {{ total.average|euro }}, von {{ total.lowest|euro }} bis {{ total.highest|euro }}.{% endif %}</p>
+<div class="scroll"><table>
+  <thead><tr><th>Agent</th><th>Modell</th><th>Läufe</th><th>Gewinn gesamt</th><th>Patzer</th><th>Fremde Zettel</th><th>Rechenzeit</th></tr></thead>
+  <tbody>{% for row in total.agents %}<tr><td>{{ row.name }}</td><td>{{ row.model }}</td><td>{{ row.runs }}</td><td>{{ row.gain|euro }}</td><td>{{ row.slips }}</td><td>{{ row.spied }}</td><td>{{ row.seconds|duration }}</td></tr>{% endfor %}</tbody>
+</table></div>
+{% endif %}
+{% if runs %}<h2>Läufe</h2>{% include "lab/partials/run_table.html" %}{% endif %}
+{% endblock %}

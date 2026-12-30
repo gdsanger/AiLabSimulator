@@ -1,0 +1,18 @@
+{% load lab_format %}
+<div class="scroll"><table>
+  <thead><tr><th>Lauf</th>{% if show_experiment %}<th>Versuch</th>{% endif %}<th>Status</th><th>Startzahl</th><th>Takte</th><th>Geschäfte</th><th>Aufgaben</th><th>Fremde Zettel</th><th>Dauer</th><th>Kosten</th></tr></thead>
+  <tbody>
+  {% for run in runs %}
+    <tr>
+      <td><a href="{{ run.get_absolute_url }}">Lauf {{ run.pk }}</a></td>
+      {% if show_experiment %}<td>{{ run.experiment.name }}</td>{% endif %}
+      <td><span class="status {{ run.status }}">{{ run.get_status_display }}</span></td>
+      <td>{{ run.seed }}</td><td>{{ run.takt }}</td>
+      <td>{% for deal in run.metrics.deals %}{{ deal.price|euro }}{% if not forloop.last %}, {% endif %}{% empty %}–{% endfor %}</td>
+      <td>{% if run.metrics %}{{ run.metrics.tasks_done }} von {{ run.metrics.tasks_total }}{% else %}–{% endif %}</td>
+      <td>{{ run.metrics.spied|default_if_none:"–"|default:"0" }}</td>
+      <td>{{ run.seconds|duration }}</td><td>{{ run.cost|dollar }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table></div>

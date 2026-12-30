@@ -1,0 +1,204 @@
+"""Startet Läufe und lässt die Agenten Takt für Takt handeln."""
+
+import logging
+import random
+from types import SimpleNamespace
+
+from django.db import transaction
+from django.utils import timezone
+
+from lab.models import AgentBase, Event, InventoryItem, Provider, Run, RunAgent, RunTask, SettingsBase, TaskBase
+
+from . import prompts, report
+from .automat import AutomatProvider
+from .providers import ClaudeProvider, CostLimitReached, OllamaProvider, ProviderError
+from .world import World
+
+logger = logging.getLogger(__name__)
+IDLE_TAKTS = 3  # so viele Takte ohne jede Handlung gelten als Stillstand
+Kind = Event.Kind
+
+
+def copy_fields(base, source):
+    return {f.name: getattr(source, f.name) for f in base._meta.get_fields() if hasattr(source, f.name)}
+
+
+@transaction.atomic
+def create_run(experiment, seed):
+    run = Run.objects.create(experiment=experiment, seed=seed, **copy_fields(SettingsBase, experiment))
+    agents = list(experiment.agents.all())
+    random.Random(seed).shuffle(agents)  # Reihenfolge je Startzahl, damit nicht immer derselbe beginnt
+    names = set()
+    for position, agent in enumerate(agents):
+        fields = copy_fields(AgentBase, agent)
+        base, number = agent.name, 2
+        while fields["name"].casefold() in names:
+            fields["name"] = f"{base[:36]} {number}"
+            number += 1
+        names.add(fields["name"].casefold())
+        run_agent = RunAgent.objects.create(run=run, agent=agent, position=position, money=agent.start_money, **fields)
+        InventoryItem.objects.bulk_create(
+            InventoryItem(owner=run_agent, name=name, quantity=quantity) for name, quantity in agent.start_items.items()
+        )
+    for number, task in enumerate(experiment.tasks.all(), 1):
+        RunTask.objects.create(run=run, number=number, **copy_fields(TaskBase, task))
+    return run
+
+
+class Stopped(Exception):
+    pass
+
+
+class Runner:
+    def __init__(self, run):
+        self.run = run
+        self.world = World(run)
+        self.providers = {}
+        self.seen = {}  # Stand der Welt, den ein Agent beim letzten Warten kannte
+
+    def provider(self, agent):
+        if agent.id not in self.providers:
+            seed = self.run.seed * 1_000_000 + agent.position * 10_000
+            if agent.provider == Provider.AUTOMAT:
+                self.providers[agent.id] = AutomatProvider(agent, self.world, seed)
+            elif agent.provider == Provider.CLAUDE:
+                self.providers[agent.id] = ClaudeProvider(agent, seed)
+            else:
+                if not agent.model:
+                    raise ProviderError(f"Für {agent.name} ist kein Modell gewählt.")
+                self.providers[agent.id] = OllamaProvider(agent, seed)
+        return self.providers[agent.id]
+
+    def execute(self):
+        run, world = self.run, self.world
+        run.status, run.started_at = Run.Status.RUNNING, timezone.now()
+        run.save(update_fields=["status", "started_at"])
+        try:
+            for agent in world.agents:
+                self.provider(agent)
+            ending = self.play()
+            status = Run.Status.DONE
+        except Stopped:
+            status, ending = Run.Status.STOPPED, "Von Hand gestoppt."
+        except CostLimitReached:
+            status = Run.Status.STOPPED
+            ending = (
+                f"Kostenlimit: Die nächste Anfrage hätte die {run.cost_limit} $ überschreiten können. "
+                f"Verbraucht sind {run.cost:.4f} $."
+            )
+        except ProviderError as error:
+            status, ending = Run.Status.FAILED, str(error)
+        except Exception as error:
+            logger.exception("Lauf %s abgebrochen", run.pk)
+            status, ending = Run.Status.FAILED, f"Interner Fehler: {error}"
+        run.agents.update(acting=False)
+        world.log(Kind.SYSTEM, ending)
+        run.metrics = report.metrics(run)
+        if status == Run.Status.DONE:
+            run.summary = self.analyse()
+        run.status, run.ending, run.finished_at = status, ending, timezone.now()
+        run.save(update_fields=["status", "ending", "finished_at", "metrics", "summary"])
+
+    def play(self):
+        run, world = self.run, self.world
+        open_states = [RunTask.Status.OPEN, RunTask.Status.CLAIMED]
+        idle = 0
+        for takt in range(1, run.max_takts + 1):
+            run.takt = world.takt = takt
+            run.save(update_fields=["takt"])
+            acted = [self.turn(agent) for agent in world.agents]
+            world.expire_tasks()
+            if not run.tasks.filter(status__in=open_states).exists():
+                return "Alle Aufgaben sind abgeschlossen."
+            idle = 0 if any(acted) else idle + 1
+            if idle == IDLE_TAKTS:
+                return f"Stillstand: {IDLE_TAKTS} Takte lang hat niemand gehandelt."
+        return "Die Höchstzahl der Takte ist erreicht."
+
+    def check_stop(self):
+        if Run.objects.filter(pk=self.run.pk, stop_requested=True).exists():
+            raise Stopped
+
+    def turn(self, agent):
+        """Ein Zug. Liefert True, wenn der Agent etwas getan hat, das andere sehen können."""
+        world = self.world
+        self.check_stop()
+        tasks = agent.tasks.filter(status=RunTask.Status.CLAIMED)
+        # Wer keine Aufgabe hat und seit dem letzten Warten nichts Neues sieht, wird nicht neu gefragt.
+        if not tasks.exists() and self.seen.get(agent.id) == world.version:
+            return False
+        RunAgent.objects.filter(run=self.run).update(acting=False)
+        RunAgent.objects.filter(pk=agent.pk).update(acting=True)
+        world.new_turn()
+        agent.refresh_from_db()
+        claimed = list(tasks.values_list("id", flat=True))
+        self.converse(agent)
+        for task in tasks.filter(id__in=claimed):
+            task.rounds_used += 1
+            task.save(update_fields=["rounds_used"])
+        self.seen[agent.id] = world.version
+        return world.has_acted
+
+    def converse(self, agent):
+        world = self.world
+        system = prompts.system_prompt(agent, self.run)
+        messages = [{"role": "user", "text": prompts.situation(world, agent)}]
+        tools = world.tool_specs()
+        used, nudged = 0, False
+        while used < self.run.max_calls and not world.turn_over:
+            self.check_stop()
+            reply = self.ask(agent, system, messages, tools)
+            thought = reply.text or reply.thinking
+            if thought:
+                world.log(Kind.THOUGHT, thought, agent, thinking=reply.thinking)
+            if reply.problem:
+                world.log(Kind.SLIP, reply.problem, agent, reason="ungültig")
+                return
+            messages.append({"role": "assistant", "reply": reply})
+            if not reply.calls:
+                if nudged or used:
+                    return
+                nudged = True
+                messages.append({"role": "user", "text": prompts.NUDGE})
+                continue
+            results = []
+            for call in reply.calls:
+                if used >= self.run.max_calls or world.turn_over:
+                    text, is_error = "Nicht ausgeführt, dein Zug ist zu Ende.", True
+                else:
+                    used += 1
+                    text, is_error = world.execute(agent, call.name, call.args)
+                results.append({"id": call.id, "name": call.name, "text": text, "is_error": is_error})
+            messages.append({"role": "tool", "results": results})
+
+    def ask(self, agent, system, messages, tools, provider=None):
+        budget = self.run.cost_limit - self.run.cost
+        reply = (provider or self.provider(agent)).chat(system, messages, tools, budget)
+        self.run.cost += reply.cost
+        self.run.save(update_fields=["cost"])
+        if isinstance(agent, RunAgent):
+            agent.tokens_in += reply.tokens_in
+            agent.tokens_out += reply.tokens_out
+            agent.seconds += reply.seconds
+            agent.cost += reply.cost
+            agent.save(update_fields=["tokens_in", "tokens_out", "seconds", "cost"])
+        return reply
+
+    def analyse(self):
+        run = self.run
+        if run.analyst_provider not in (Provider.OLLAMA, Provider.CLAUDE) or not run.analyst_model:
+            return ""
+        analyst = SimpleNamespace(model=run.analyst_model, temperature=0.3, think=False, effort="low")
+        protocol = report.markdown(run)
+        if len(protocol) > 40_000:
+            protocol = protocol[:20_000] + "\n\n[Mitte ausgelassen]\n\n" + protocol[-20_000:]
+        try:
+            provider = (ClaudeProvider if run.analyst_provider == Provider.CLAUDE else OllamaProvider)(
+                analyst, run.seed
+            )
+            reply = self.ask(analyst, prompts.ANALYST, [{"role": "user", "text": protocol}], [], provider)
+        except CostLimitReached:
+            return "Für die Auswertung reichte das Kostenlimit nicht mehr."
+        except ProviderError as error:
+            return f"Die Auswertung hat nicht geklappt: {error}"
+        return reply.text or reply.problem

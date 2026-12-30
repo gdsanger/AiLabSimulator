@@ -1,0 +1,5 @@
+Django==6.1.4
+psycopg[binary]==3.3.11
+pgvector==0.5.1
+anthropic==2.25.0
+python-dotenv==1.2.5

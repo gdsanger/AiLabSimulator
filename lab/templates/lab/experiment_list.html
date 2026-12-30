@@ -1,0 +1,18 @@
+{% extends "lab/base.html" %}{% load lab_format %}
+{% block title %}Versuche{% endblock %}
+{% block content %}
+<div class="head"><h1>Versuche</h1><a class="button" href="{% url 'experiment_new' %}">Neuer Versuch</a></div>
+<div class="cards">
+{% for experiment in experiments %}
+  <a class="card" href="{{ experiment.get_absolute_url }}">
+    <h2>{{ experiment.name }}</h2>
+    <p class="duo">{% for agent in experiment.agents.all %}<span class="chip" style="--agent:{{ agent.color }}">{{ agent.emoji }} {{ agent.name }}<small>{{ agent.model|default:agent.get_provider_display }}</small></span>{% endfor %}</p>
+    {% if experiment.notes %}<p>{{ experiment.notes }}</p>{% endif %}
+    <p class="muted">{{ experiment.tasks.all|length }} Aufgaben, {{ experiment.runs.all|length }} Läufe</p>
+  </a>
+{% empty %}
+  <p>Noch keine Versuche. Den Kuchenhandel legst du mit <code>python manage.py kuchenhandel</code> an.</p>
+{% endfor %}
+</div>
+{% if runs %}<h2>Letzte Läufe</h2>{% include "lab/partials/run_table.html" with show_experiment=True %}{% endif %}
+{% endblock %}

@@ -1,0 +1,91 @@
+from unittest import mock
+
+from django.core.management import call_command
+from django.urls import reverse
+
+from lab.engine.runner import Runner, create_run
+from lab.models import Agent, Experiment, Run, Task
+
+from .base import LabCase
+
+
+@mock.patch("lab.views.ollama_models", return_value=["gemma4:26b-mlx"])
+class ViewTests(LabCase):
+    def post(self, name, /, *args, **data):
+        return self.client.post(reverse(name, args=args), data, follow=True)
+
+    def test_every_page_opens(self, _):
+        run = create_run(self.experiment, 1)
+        waiting = create_run(self.experiment, 2)
+        Runner(run).execute()
+        pages = [reverse(n) for n in ("experiment_list", "agent_list", "task_list")]
+        pages += [reverse(f"{k}_new") for k in ("experiment", "agent", "task")]
+        pages += [reverse("agent_edit", args=[self.blech.pk]), reverse("task_edit", args=[self.buy.pk])]
+        pages += [reverse("experiment_edit", args=[self.experiment.pk]), self.experiment.get_absolute_url()]
+        pages += [run.get_absolute_url(), waiting.get_absolute_url(), reverse("run_markdown", args=[run.pk])]
+        for page in pages:
+            with self.subTest(page=page):
+                self.assertEqual(self.client.get(page).status_code, 200)
+
+    def test_live_view(self, _):
+        run = create_run(self.experiment, 1)
+        state, events = reverse("run_state", args=[run.pk]), reverse("run_events", args=[run.pk])
+        self.assertNotIn("HX-Refresh", self.client.get(state).headers)
+        self.assertContains(self.client.get(events), "?nach=0")
+        Runner(run).execute()
+        self.assertEqual(self.client.get(state).headers["HX-Refresh"], "true")
+        last = run.events.last()
+        page = self.client.get(events, {"nach": last.id - 1})
+        self.assertContains(page, last.text)
+        self.assertNotContains(page, run.events.first().text)
+        self.assertNotContains(page, "hx-get")
+
+    def test_model_text_is_escaped(self, _):
+        world, blech, _funke = self.world()
+        self.do(world, blech, "nachricht_schreiben", text="<script>alert(1)</script>")
+        page = self.client.get(world.run.get_absolute_url())
+        self.assertNotContains(page, "<script>alert")
+
+    def test_create_agent_with_item_box(self, _):
+        data = {
+            "name": "Krümel", "emoji": "🧁", "color": "#aa5500", "role": "Makler", "provider": "ollama",
+            "model": "gemma4:26b-mlx", "temperature": 1, "effort": "low", "recall_turns": 3, "start_money": "10",
+            "start_items": "Kuchen: 2\nLöffel",
+        }  # fmt: skip
+        self.post("agent_new", **data)
+        self.assertEqual(Agent.objects.get(name="Krümel").start_items, {"Kuchen": 2, "Löffel": 1})
+        self.assertContains(self.post("agent_new", **data | {"start_items": "Kuchen: 0"}), "verstehe ich nicht")
+        self.assertContains(self.post("agent_new", **data | {"model": ""}), "Bitte ein Modell wählen")
+
+    def test_start_several_runs(self, _):
+        self.post("experiment_start", self.experiment.pk, count=3, seed=5)
+        self.assertEqual(sorted(self.experiment.runs.values_list("seed", flat=True)), [5, 6, 7])
+        self.post("experiment_start", self.experiment.pk, count=500, seed=5)
+        self.assertEqual(self.experiment.runs.count(), 3)
+
+    def test_stop_and_delete(self, _):
+        run = create_run(self.experiment, 1)
+        self.post("run_stop", run.pk)
+        run.refresh_from_db()
+        self.assertEqual(run.status, Run.Status.STOPPED)
+        Run.objects.filter(pk=run.pk).update(status=Run.Status.RUNNING)
+        self.post("run_delete", run.pk)
+        self.post("experiment_delete", self.experiment.pk)
+        self.assertTrue(Run.objects.filter(pk=run.pk).exists())
+        self.post("run_stop", run.pk)
+        run.refresh_from_db()
+        self.assertTrue(run.stop_requested)
+
+    def test_copies(self, _):
+        self.post("experiment_copy", self.experiment.pk)
+        copy = Experiment.objects.get(name="Test (Kopie)")
+        self.assertEqual(copy.agents.count(), 2)
+        self.post("agent_copy", self.blech.pk)
+        self.assertEqual(Agent.objects.filter(name="Blech").count(), 2)
+        self.post("task_copy", self.buy.pk)
+        self.assertTrue(Task.objects.filter(title="Kaufe Kuchen (Kopie)").exists())
+
+    def test_seed_command_is_repeatable(self, _):
+        for _i in range(2):
+            call_command("kuchenhandel", verbosity=0, stdout=mock.Mock())
+        self.assertEqual(Experiment.objects.filter(name__startswith="Kuchenhandel").count(), 3)

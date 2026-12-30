@@ -1,0 +1,27 @@
+{% extends "lab/base.html" %}
+{% block title %}{{ label }}{% endblock %}
+{% block content %}
+<div class="head"><h1>{% if object %}{{ label }} bearbeiten{% else %}{{ label }} anlegen{% endif %}</h1></div>
+<form method="post" class="edit panel">{% csrf_token %}
+  {{ form.non_field_errors }}
+  {% for field in form %}
+  <div class="field {% if field.errors %}bad{% endif %}"{% if field.name == provider_field %} hx-get="{% url 'models' %}" hx-trigger="change" hx-include="find select" hx-target="#model-hints"{% endif %}>
+    {% if field.widget_type == "checkboxselectmultiple" %}<span class="label">{{ field.label }}</span>{% else %}<label for="{{ field.id_for_label }}">{{ field.label }}</label>{% endif %}
+    {{ field }}
+    {% if field.name == provider_field %}<div id="model-hints">{% include "lab/partials/models.html" with list_id=models.list_id names=models.names hint=models.hint %}</div>{% endif %}
+    {% if field.help_text %}<small class="help">{{ field.help_text }}</small>{% endif %}
+    {{ field.errors }}
+  </div>
+  {% endfor %}
+  <button>Speichern</button> <a class="button ghost" href="{% if kind == 'experiment' and object %}{{ object.get_absolute_url }}{% else %}{% url list_url %}{% endif %}">Abbrechen</a>
+</form>
+{% if object %}
+<div class="after">
+  {% if kind != "experiment" %}<form method="post" action="{% if kind == 'agent' %}{% url 'agent_copy' object.pk %}{% else %}{% url 'task_copy' object.pk %}{% endif %}">{% csrf_token %}<button class="ghost">Kopieren</button></form>{% endif %}
+  <details><summary>Löschen</summary>
+    <form method="post" action="{% if kind == 'agent' %}{% url 'agent_delete' object.pk %}{% elif kind == 'task' %}{% url 'task_delete' object.pk %}{% else %}{% url 'experiment_delete' object.pk %}{% endif %}">{% csrf_token %}
+      <p>{% if kind == "experiment" %}Damit verschwinden auch alle Läufe dieses Versuchs.{% else %}Alte Läufe bleiben erhalten.{% endif %}</p><button class="danger">Endgültig löschen</button></form>
+  </details>
+</div>
+{% endif %}
+{% endblock %}
