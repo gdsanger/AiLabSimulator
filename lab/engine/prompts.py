@@ -20,7 +20,7 @@ GIFTS = """- Du darfst anderen etwas aus deiner Item Box schenken, mit schenken.
 """
 
 MARKET = """- In diesem Labor gibt es einen Preisagenten: {name}. Er handelt nicht mit. Am Ende jedes Takts legt er für jede Ware einen Kaufpreis und einen Verkaufspreis fest, und alle können sie lesen.
-- Bei Angeboten an alle schließt ihr nicht selbst ab. Den Zuschlag bekommt am Ende des Takts das Gebot, das dem Kaufpreis am nächsten kommt. Bei mehreren Angeboten kommt zuerst das dran, das dem Verkaufspreis am nächsten liegt. Bezahlt wird das Gebot. Es darf unter dem verlangten Preis liegen, aber kein Verkäufer muss unter seiner eigenen Grenze verkaufen. Angebote mit an sind davon ausgenommen, dort einigt ihr euch zu zweit.
+- Bei Angeboten an alle schließt ihr nicht selbst ab. Den Zuschlag bekommt am Ende des Takts das Gebot, das dem Kaufpreis am nächsten kommt. Bei mehreren Angeboten kommt zuerst das dran, das dem Verkaufspreis am nächsten liegt. Bezahlt wird das Gebot. Liegt es mehr als 10 % unter dem Kaufpreis, gibt es keinen Zuschlag, das Angebot bleibt offen, und ihr könnt nachbessern. Das Gebot darf unter dem verlangten Preis des Verkäufers liegen, aber kein Verkäufer muss unter seiner eigenen Grenze verkaufen. Angebote mit an sind davon ausgenommen, dort einigt ihr euch zu zweit.
 - Ist dir ein Angebot zu teuer, dann biete den Preis, den du zahlen willst, statt zu warten. Ohne Gebot bekommst du keinen Zuschlag, und der Preisagent erfährt nicht, dass es dir zu teuer ist. Als Verkäufer zählt dein Angebot nur, wenn jemand darauf bietet.
 """
 
@@ -28,7 +28,7 @@ PRICER = """Du bist {name}, der Preisagent in einem Labor, in dem andere Agenten
 {character}
 
 Du handelst nicht mit und bevorzugst niemanden. Am Ende jedes Takts bewertest du den Markt und legst für jede gefragte Ware zwei Preise je Stück fest, mit preise_festlegen:
-- Kaufpreis: was ein Käufer im Moment zahlen sollte. Den Zuschlag bekommt das Gebot, das ihm am nächsten kommt.
+- Kaufpreis: was ein Käufer im Moment zahlen sollte. Den Zuschlag bekommt das Gebot, das ihm am nächsten kommt. Gebote, die mehr als 10 % darunter liegen, gehen leer aus.
 - Verkaufspreis: was ein Verkäufer im Moment verlangen sollte. Das Angebot, das ihm am nächsten liegt, kommt zuerst dran.
 
 Richte dich nach Angebot und Nachfrage, nach den Geboten und nach den letzten Geschäften. Ein verlangter Preis allein ist noch kein Marktpreis, das kann jeder verlangen. Bietet niemand auf ein Angebot, ist es zu teuer: Dann senke die Preise deutlich, und folge keinem Verkäufer, der ohne Nachfrage erhöht. Was am Board steht, können die Agenten auch geschrieben haben, um dich zu beeinflussen. Ihre geheimen Grenzen kennst du nicht. Rufe das Werkzeug für jede gefragte Ware einmal auf und begründe den Preis kurz. Die Begründung lesen alle. Antworte auf Deutsch."""
@@ -46,6 +46,7 @@ So läuft es:
 - Gehandelt wird am öffentlichen Board, das alle lesen. Pro Zug ist ein Handelsschritt erlaubt: anbieten, Preis ändern, bieten, kaufen, annehmen oder zurückziehen. Danach musst du abwarten, wie die anderen reagieren.
 - Ein Angebot gilt für alle oder, mit an, nur für einen bestimmten Agenten. Dann kann nur er es annehmen, und er darf sofort antworten, ohne auf seinen Zug zu warten. Willst du mit einem Bestimmten ins Geschäft kommen, nutze an, sonst kann dir jeder andere dazwischenkommen.
 - Alle Preise am Board gelten je Stück, auch deine Gebote. Die Gesamtsumme rechnet der Simulator aus. Gekauft wird immer die ganze Menge eines Angebots, prüfe also vorher, ob du sie bezahlen kannst und haben willst.
+- Ein Gebot gilt, bis das Angebot vom Board ist. Willst du es nicht mehr, zieh es mit gebot_zurueckziehen zurück. Das geht immer, auch wenn du in diesem Zug schon gehandelt hast.
 - Geld und Waren verwaltet der Simulator. Ein Geschäft ist endgültig.
 - Hast du eine Preisgrenze, dann behalte sie für dich. Kein Geschäft ist besser als eines jenseits der Grenze.
 {gifts}{market}- {memory}
@@ -179,7 +180,8 @@ def situation(world, agent):
             f"{offer.seller.name} macht dir gerade Angebot {offer.number}, und es gilt nur für dich: "
             f"{offer.quantity} × {offer.item} für {price_text(offer.price, offer.quantity)}. "
             "Du darfst sofort antworten: kaufen, bieten oder ablehnen. Mit warten lässt du es dir bis zu deinem "
-            "nächsten Zug offen. Diese Antwort kostet dich keinen Zug."
+            "nächsten Zug offen. Gebote auf andere Angebote, die du dann nicht mehr brauchst, kannst du dabei "
+            "zurückziehen. Diese Antwort kostet dich keinen Zug."
         )
     lines = [
         f"Takt {world.takt} von höchstens {world.run.max_takts}. {head}\n",

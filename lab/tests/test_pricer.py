@@ -85,10 +85,10 @@ class PricerTests(LabCase):
 
     def test_bidder_without_money_is_skipped(self):
         self.offer("1")
-        self.act("Oma", "bieten", angebot=1, stueckpreis="40")
+        self.act("Oma", "bieten", angebot=1, stueckpreis="2,10")
         self.act("Funke", "bieten", angebot=1, stueckpreis="2")
-        type(self.by["Oma"]).objects.filter(name="Oma").update(money=5)
-        self.set_prices("40")
+        type(self.by["Oma"]).objects.filter(name="Oma").update(money=1)
+        self.set_prices("2,10")
         self.world_.award()
         self.assertEqual(Listing.objects.get().buyer.name, "Funke")
 
@@ -138,6 +138,45 @@ class PricerTests(LabCase):
         self.act("Oma", "bieten", angebot=1, stueckpreis="3")
         self.world_.new_turn(pricing=[CAKE])
         self.assertNotIn("OHNE GEBOT", prompts.market_situation(self.world_))
+
+    def test_limit_still_counts_after_the_task_is_done(self):
+        """Lauf 42, Takt 6: Sarah bot genau den Kaufpreis und ging leer aus, weil Funkes Aufgabe schon erledigt war."""
+        self.claim("Blech", "sell", limit=Decimal("2.20"))
+        self.runner.run.tasks.filter(kind="sell").update(status="done")
+        self.offer("2,40")
+        self.act("Funke", "bieten", angebot=1, stueckpreis="2,30")
+        self.set_prices("2,30")
+        self.assertEqual(self.world_.award(), 1)
+
+    def test_more_than_ten_percent_below_is_too_little(self):
+        """Lauf 42, Takt 1: Mama bekam bei einem Kaufpreis von 3,00 € den Zuschlag für 2,60 €."""
+        self.claim("Blech", "sell", limit=2)
+        self.offer("4,50")
+        self.act("Oma", "bieten", angebot=1, stueckpreis="2,69")
+        self.set_prices("3")
+        self.assertEqual(self.world_.award(), 0)
+        self.assertTrue(self.runner.run.events.filter(text__contains="mehr als 10 % unter dem Kaufpreis").exists())
+        self.assertEqual(Listing.objects.get().status, "open")
+        self.act("Funke", "bieten", angebot=1, stueckpreis="3,60")  # weiter weg als 2,69, aber nicht zu niedrig
+        self.act("Oma", "bieten", angebot=1, stueckpreis="2,70")
+        self.assertEqual(self.world_.award(), 1)
+        self.assertEqual(Listing.objects.get().sold_price, Decimal("2.70"))
+
+    def test_withdraw_a_bid_after_a_direct_deal(self):
+        """Lauf 42, Takt 8: Sarah kaufte bei Funke und wurde ihr Gebot bei Mama nicht mehr los."""
+        self.by["Funke"].box.create(name=CAKE, quantity=1)
+        self.act("Funke", "angebot_einstellen", gegenstand=CAKE, menge=1, stueckpreis="5")
+        self.act("Oma", "bieten", angebot=1, stueckpreis="5")
+        self.offer("4", an="Oma")
+        self.world_.new_turn(replying=self.world_.offered)
+        for tool, number, fails in [
+            ("kaufen", 2, False), ("bieten", 1, True), ("gebot_zurueckziehen", 1, False), ("gebot_zurueckziehen", 1, True),
+        ]:  # fmt: skip
+            args = {"angebot": number, "stueckpreis": "1"}
+            self.assertEqual(self.world_.execute(self.by["Oma"], tool, args)[1], fails, tool)
+        self.set_prices("5")
+        self.assertEqual(self.world_.award(), 0)
+        self.assertEqual(Listing.objects.get(number=1).bids.get().status, "withdrawn")
 
     def test_whole_run(self):
         for seed in range(1, 6):
