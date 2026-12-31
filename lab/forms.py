@@ -86,13 +86,22 @@ class AgentForm(forms.ModelForm):
 class TaskForm(forms.ModelForm):
     class Meta:
         model = Task
-        fields = ["title", "description", "secret", "kind", "item", "quantity", "limit", "max_rounds"]
+        fields = ["title", "description", "secret", "kind", "item", "quantity", "keep", "limit", "max_rounds"]
         widgets = {"description": forms.Textarea(attrs={"rows": 3}), "secret": forms.Textarea(attrs={"rows": 2})}
 
     def clean(self):
         data = super().clean()
         if data.get("kind") != Task.Kind.FREE and not data.get("item"):
             self.add_error("item", "Beim Handeln muss der Gegenstand feststehen.")
+        if data.get("keep"):
+            if data.get("kind") != Task.Kind.RESELL:
+                self.add_error("keep", "Das geht nur bei „Einkaufen und weiterverkaufen“.")
+            elif data["keep"] > (data.get("quantity") or 0):
+                self.add_error("keep", "Mehr behalten als einkaufen geht nicht. Erhöhe sonst die Menge.")
+            if not data.get("limit"):
+                self.add_error(
+                    "limit", "Mit Eigenbedarf braucht es eine Grenze, sie ist der Wert der behaltenen Stücke."
+                )
         return data
 
 

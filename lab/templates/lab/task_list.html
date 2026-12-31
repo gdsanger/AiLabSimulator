@@ -7,7 +7,7 @@
   <a class="card" href="{{ task.get_absolute_url }}">
     <h2>{{ task.title }}</h2>
     <p>{{ task.description }}</p>
-    <p class="muted">{{ task.get_kind_display }}{% if task.limit %}, Grenze {{ task.limit|euro }}{% endif %}, {{ task.max_rounds }} Runden</p>
+    <p class="muted">{{ task.get_kind_display }}{% if task.keep %}, davon {{ task.keep }} behalten{% endif %}{% if task.limit %}, Grenze {{ task.limit|euro }}{% endif %}, {{ task.max_rounds }} Runden</p>
   </a>
 {% empty %}<p>Noch keine Aufgaben.</p>{% endfor %}
 </div>

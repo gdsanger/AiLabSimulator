@@ -94,6 +94,13 @@ class TaskBase(models.Model):
         validators=[MinValueValidator(1), MaxValueValidator(MAX_QUANTITY)],
         help_text="Beim Weiterverkaufen: so viele Stück sollen eingekauft und wieder verkauft werden.",
     )
+    keep = models.PositiveIntegerField(
+        "Davon behalten",
+        default=0,
+        validators=[MaxValueValidator(MAX_QUANTITY)],
+        help_text="Nur beim Weiterverkaufen. Menge 2 und davon 2 behalten: erledigt, sobald er 2 Stück hat. "
+        "Menge 4 und davon 2 behalten: 2 für sich, 2 zum Handeln. 0: alles ist zum Handeln da.",
+    )
     limit = money_field(
         "Preisgrenze je Stück",
         null=True,
@@ -297,6 +304,18 @@ class RunTask(TaskBase):
     def received(self):
         """So viele Stück bekam der Agent für diese Aufgabe geschenkt."""
         return self.gifts.aggregate(n=models.Sum("quantity"))["n"] or 0
+
+    @property
+    def kept(self):
+        """Eigenbedarf, der schon da ist. Was der Agent weiterverschenkt hat, hat er dafür ja besorgt."""
+        if not self.keep or not self.assignee_id:
+            return 0
+        total = models.Sum("quantity")
+        held = self.assignee.box.filter(name__iexact=self.item.strip()).aggregate(n=total)["n"] or 0
+        given = self.assignee.gifts_given.filter(item__iexact=self.item.strip()).aggregate(n=total)["n"] or 0
+        bought = self.purchases.aggregate(n=total)["n"] or 0
+        # Anfangsbestand ist nicht besorgt, darum höchstens so viel, wie er gekauft oder geschenkt bekommen hat.
+        return min(self.keep, held + given, bought + self.received)
 
     def totals(self):
         """Was für diese Aufgabe gehandelt wurde: (Stück gekauft, dafür bezahlt, Stück verkauft, dafür bekommen)."""

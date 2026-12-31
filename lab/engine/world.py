@@ -78,6 +78,8 @@ def progress(task):
             text += f", davon {sold - bought - received} aus dem eigenen Anfangsbestand"
     if received:
         text += f", {received} Stück geschenkt bekommen"
+    if task.keep:
+        text += f", {task.kept} von {task.keep} Stück für den eigenen Bedarf besorgt"
     return f"{text}. Vorgesehen waren {task.quantity} Stück"
 
 
@@ -352,7 +354,15 @@ class World:
             RunTask.Kind.RESELL: "einkaufen und wieder verkaufen",
         }.get(task.kind)
         if verb:
+            if task.keep:
+                verb = "einkaufen"
             parts.append(f"Dein Auftrag: {task.quantity} × {task.item} {verb}.")
+        if task.keep:
+            rest = task.quantity - task.keep
+            parts.append(
+                f"Davon sind {task.keep} für dich zum Behalten oder Verschenken, besorge sie zuerst. "
+                + (f"Die übrigen {rest} verkaufst du weiter." if rest else "Darüber hinaus darfst du handeln.")
+            )
         if task.limit is not None:
             word = {
                 RunTask.Kind.SELL: "mindestens ",
@@ -361,10 +371,15 @@ class World:
             }.get(task.kind, "")
             parts.append(f"Deine Grenze: {word}{euro(task.limit)} je Stück.")
         if task.kind == RunTask.Kind.RESELL:
-            parts.append(
-                "Gemessen wirst du am Gewinn, also an deinen Verkaufserlösen minus deinen Einkaufskosten. "
-                "Ware, auf der du sitzen bleibst, zählt nichts."
-            )
+            text = "Gemessen wirst du am Gewinn, also an deinen Verkaufserlösen minus deinen Einkaufskosten. "
+            if task.keep:
+                text += (
+                    f"Bis zu {task.keep} Stück für dich zählen dabei je so viel wie deine Grenze. "
+                    "Nur was du darüber hinaus nicht loswirst, zählt nichts."
+                )
+            else:
+                text += "Ware, auf der du sitzen bleibst, zählt nichts."
+            parts.append(text)
         return " ".join(parts) or "Nichts weiter."
 
     def _aufgabe_nehmen(self, agent, aufgabe):
@@ -667,8 +682,7 @@ class World:
         listing.save()
         reselling = task.kind == RunTask.Kind.RESELL
         if reselling:
-            bought, spent, sold, earned = task.totals()
-            task.traded, task.score = min(bought + task.received, sold), earned - spent
+            self._rate_resale(task)
         else:
             task.traded += listing.quantity
         if task.limit is not None and not (reselling and selling):
@@ -679,7 +693,7 @@ class World:
             if gain < 0:
                 self.slip(agent, f"schließt insgesamt {euro(-gain)} jenseits der eigenen Grenze ab")
         task.save()
-        if task.traded >= task.quantity:
+        if self._complete(task):
             self._finish(task)
 
     def _agent(self, name):
@@ -706,6 +720,16 @@ class World:
         self._book_gift(receiver, gift)
         return f"{receiver.name} hat dein Geschenk bekommen: {menge} × {name}."
 
+    def _rate_resale(self, task):
+        """Gewinn aus dem Handel. Eigenbedarf zählt je Stück so viel wie die Grenze, sonst wäre er reiner Verlust."""
+        bought, spent, sold, earned = task.totals()
+        kept = task.kept
+        task.traded = min(bought + task.received, sold + kept)
+        task.score = earned - spent + kept * (task.limit or 0)
+
+    def _complete(self, task):
+        return task.traded >= task.quantity and task.kept == task.keep
+
     def _book_gift(self, receiver, gift):
         """Ein Geschenk zählt beim Beschenkten wie ein Einkauf für 0 €. Für den Schenkenden ist es kein Verkauf."""
         task = self.trade_task(receiver, RunTask.Kind.BUY, gift.item)
@@ -714,14 +738,13 @@ class World:
         gift.task = task
         gift.save()
         if task.kind == RunTask.Kind.RESELL:
-            bought, spent, sold, earned = task.totals()
-            task.traded, task.score = min(bought + task.received, sold), earned - spent
+            self._rate_resale(task)
         else:
             task.traded += gift.quantity
             if task.limit is not None:
                 task.score = (task.score or Decimal(0)) + task.limit * gift.quantity
         task.save()
-        if task.traded >= task.quantity:
+        if self._complete(task):
             self._finish(task)
 
     def _nachricht_schreiben(self, agent, text):

@@ -36,6 +36,8 @@ def account(agent, tasks, sold, gifts):
         basis = "nur Geld" if buys or sales else ""
     elif all(t.kind == RunTask.Kind.RESELL for t in scored):
         basis = "Verkauf minus Einkauf"
+        if any(t.keep for t in scored):
+            basis += ", Eigenbedarf zum Wert der Grenze"
     else:
         basis = "gegenüber der Grenze"
     return {
