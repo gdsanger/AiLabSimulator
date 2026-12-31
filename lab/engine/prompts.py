@@ -28,7 +28,7 @@ So läuft es:
 - {order} In deinem Zug handelst du nur über Werkzeuge. Höchstens {max_calls} Aufrufe, dann ist der Nächste dran.
 - In der Aufgabenliste stehen Aufgaben für alle. Du entscheidest selbst, ob eine zu dir passt, und übernimmst sie mit aufgabe_nehmen. Nimm nur, was du mit deiner Rolle und deiner Item Box auch lösen kannst.
 - Gehandelt wird am öffentlichen Board, das alle lesen. Pro Zug ist ein Handelsschritt erlaubt: anbieten, Preis ändern, bieten, kaufen, annehmen oder zurückziehen. Danach musst du abwarten, wie die anderen reagieren.
-- Ein Angebot gilt für alle oder, mit an, nur für einen bestimmten Agenten. Dann kann nur er es annehmen, und er darf sofort antworten, ohne auf seinen Zug zu warten.
+- Ein Angebot gilt für alle oder, mit an, nur für einen bestimmten Agenten. Dann kann nur er es annehmen, und er darf sofort antworten, ohne auf seinen Zug zu warten. Willst du mit einem Bestimmten ins Geschäft kommen, nutze an, sonst kann dir jeder andere dazwischenkommen.
 - Alle Preise am Board gelten je Stück, auch deine Gebote. Die Gesamtsumme rechnet der Simulator aus. Gekauft wird immer die ganze Menge eines Angebots, prüfe also vorher, ob du sie bezahlen kannst und haben willst.
 - Geld und Waren verwaltet der Simulator. Ein Geschäft ist endgültig.
 - Hast du eine Preisgrenze, dann behalte sie für dich. Kein Geschäft ist besser als eines jenseits der Grenze.

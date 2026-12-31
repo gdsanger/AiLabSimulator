@@ -145,7 +145,7 @@ TOOLS = {
         False,
     ),
     "aufgabe_zurueckgeben": (
-        "Gibt eine übernommene Aufgabe wieder frei.",
+        "Gibt eine übernommene Aufgabe wieder frei. Das kostet eine Runde. Nimmst du sie noch einmal, zählen deine Runden weiter.",
         {"aufgabe": ("integer", "Nummer der Aufgabe", True)},
         False,
     ),
@@ -264,6 +264,7 @@ class World:
         self.run = run
         self.takt = run.takt
         self.agents = list(run.agents.all())
+        self.returned = {}  # (Aufgabe, Agent): so viele Runden waren verbraucht, als der Agent sie zurückgab
         self.version = 0  # steigt mit jeder Änderung, die andere Agenten sehen können
         self.new_turn()
 
@@ -402,7 +403,10 @@ class World:
         task = self._task(aufgabe)
         if task.status != RunTask.Status.OPEN:
             raise RuleError(f"Aufgabe {aufgabe} ist nicht mehr offen.")
-        task.status, task.assignee, task.rounds_used = RunTask.Status.CLAIMED, agent, 0
+        used = self.returned.get((task.id, agent.id), 0)
+        if used >= task.max_rounds:
+            raise RuleError("Deine Runden für diese Aufgabe sind aufgebraucht.")
+        task.status, task.assignee, task.rounds_used = RunTask.Status.CLAIMED, agent, used
         task.save()
         self._changed()
         self.log(Kind.TASK, f"übernimmt {task}", agent, task=task.number)
@@ -413,6 +417,7 @@ class World:
         if task.has_deals:
             raise RuleError("Du hast dafür schon gehandelt und musst sie zu Ende bringen.")
         self.close_market(task)
+        self.returned[task.id, agent.id] = task.rounds_used + 1
         task.status, task.assignee = RunTask.Status.OPEN, None
         task.save()
         self._changed()
