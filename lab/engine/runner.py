@@ -102,11 +102,12 @@ class Runner:
     def play(self):
         run, world = self.run, self.world
         open_states = [RunTask.Status.OPEN, RunTask.Status.CLAIMED]
-        idle = 0
+        idle, order = 0, []
         for takt in range(1, run.max_takts + 1):
             run.takt = world.takt = takt
             run.save(update_fields=["takt"])
-            acted = [self.turn(agent) for agent in world.agents]
+            order = self.order(takt, order)
+            acted = [self.turn(agent) for agent in order]
             world.expire_tasks()
             if not run.tasks.filter(status__in=open_states).exists():
                 done, total = run.tasks.filter(status=RunTask.Status.DONE).count(), run.tasks.count()
@@ -117,6 +118,17 @@ class Runner:
             if idle == IDLE_TAKTS:
                 return f"Stillstand: {IDLE_TAKTS} Takte lang hat niemand gehandelt."
         return "Die Höchstzahl der Takte ist erreicht."
+
+    def order(self, takt, previous):
+        """Jeder ist pro Takt genau einmal dran. Beim Auslosen kommt niemand zweimal direkt nacheinander."""
+        agents = list(self.world.agents)
+        if self.run.turn_order == SettingsBase.Order.RANDOM and len(agents) > 1:
+            dice = random.Random(f"{self.run.seed}/{takt}")
+            dice.shuffle(agents)
+            if previous and agents[0] == previous[-1]:
+                other = dice.randrange(1, len(agents))
+                agents[0], agents[other] = agents[other], agents[0]
+        return agents
 
     def check_stop(self):
         if Run.objects.filter(pk=self.run.pk, stop_requested=True).exists():

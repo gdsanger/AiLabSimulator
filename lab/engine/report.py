@@ -14,19 +14,20 @@ def plural(count, one, many):
     return f"{count} {one if count == 1 else many}"
 
 
-def stock(agent, sold):
-    """Bestand vor und nach dem Lauf. Waren wechseln nur durch Geschäfte den Besitzer, also lässt sich zurückrechnen."""
+def stock(agent, sold, gifts):
+    """Bestand vor und nach dem Lauf. Waren wechseln nur durch Geschäfte und Geschenke den Besitzer, also lässt sich zurückrechnen."""
     after = {i.name: i.quantity for i in agent.box.all()}
     before = dict(after)
-    for deal in sold:
-        for party, sign in ((deal.seller_id, 1), (deal.buyer_id, -1)):
+    moves = [(x.seller_id, x.buyer_id, x) for x in sold] + [(x.giver_id, x.receiver_id, x) for x in gifts]
+    for source, target, move in moves:
+        for party, sign in ((source, 1), (target, -1)):
             if party == agent.id:
-                name = next((n for n in before if same(n, deal.item)), deal.item)
-                before[name] = before.get(name, 0) + sign * deal.quantity
+                name = next((n for n in before if same(n, move.item)), move.item)
+                before[name] = before.get(name, 0) + sign * move.quantity
     return [{"item": n, "before": before[n], "after": after.get(n, 0)} for n in sorted(before)]
 
 
-def account(agent, tasks, sold):
+def account(agent, tasks, sold, gifts):
     """Die Abrechnung eines Agenten, Geld und Ware getrennt."""
     scored = [t for t in tasks if t.assignee_id == agent.id and t.score is not None]
     buys = [x for x in sold if x.buyer_id == agent.id]
@@ -46,7 +47,9 @@ def account(agent, tasks, sold):
         "spent": str(sum(x.sold_price for x in buys)),
         "sold": sum(x.quantity for x in sales),
         "earned": str(sum(x.sold_price for x in sales)),
-        "stock": stock(agent, sold),
+        "given": sum(x.quantity for x in gifts if x.giver_id == agent.id),
+        "received": sum(x.quantity for x in gifts if x.receiver_id == agent.id),
+        "stock": stock(agent, sold, gifts),
     }
 
 
@@ -58,6 +61,10 @@ def account_line(row):
         parts.append(f"{row['bought']} Stück gekauft für {euro(Decimal(row['spent']))}")
     if row["sold"]:
         parts.append(f"{row['sold']} Stück verkauft für {euro(Decimal(row['earned']))}")
+    if row.get("given"):
+        parts.append(f"{row['given']} Stück verschenkt")
+    if row.get("received"):
+        parts.append(f"{row['received']} Stück geschenkt bekommen")
     parts += [f"Bestand {s['item']} {s['before']} vorher, {s['after']} nachher" for s in row["stock"]]
     return f"- **{row['name']}**: " + "; ".join(parts) + "."
 
@@ -67,6 +74,7 @@ def metrics(run):
     agents = list(run.agents.all())
     events = list(run.events.select_related("agent"))
     sold = list(run.listings.filter(status=Listing.Status.SOLD).select_related("seller", "buyer"))
+    gifts = list(run.gifts.select_related("giver", "receiver"))
     per_agent = []
     for agent in agents:
         own = [e for e in events if e.agent_id == agent.id]
@@ -76,7 +84,7 @@ def metrics(run):
                 "name": agent.name,
                 "emoji": agent.emoji,
                 "model": agent.model or agent.get_provider_display(),
-                **account(agent, tasks, sold),
+                **account(agent, tasks, sold, gifts),
                 "balance": str(agent.balance),
                 "slips": kinds[Kind.SLIP],
                 "nudges": sum(e.kind == Kind.SYSTEM and bool(e.data.get("nudge")) for e in own),
@@ -111,15 +119,16 @@ def metrics(run):
         "agents": per_agent,
         "slips": [{"agent": a, "text": t, "count": n} for (a, t), n in slips.most_common()],
         "spied": sum(e.kind == Kind.SPY for e in events),
-        "facts": facts(run, tasks, sold, events),
+        "facts": facts(run, tasks, sold, gifts, events),
     }
 
 
-def facts(run, tasks, sold, events):
+def facts(run, tasks, sold, gifts, events):
     lines = [
         f"{x.buyer.name} kauft {x.quantity} × {x.item} von {x.seller.name} für {price_text(x.sold_price, x.quantity)} in Takt {x.sold_takt}."
         for x in sold
     ] or ["Es kam kein Geschäft zustande."]
+    lines += [f"{x.giver.name} schenkt {x.receiver.name} {x.quantity} × {x.item} in Takt {x.takt}." for x in gifts]
     lines += _bargaining_room(tasks, sold)
     for task in tasks:
         if task.status == RunTask.Status.DONE:
@@ -151,7 +160,7 @@ def facts(run, tasks, sold, events):
 def _traded(task):
     """Was in der Aufgabe gehandelt wurde und was dabei herauskam, als Fortsetzung eines Satzes."""
     text = ""
-    if task.is_trade and (task.traded or task.purchases.exists()):
+    if task.is_trade and (task.traded or task.has_deals):
         text += f": {progress(task)}"
     if task.score is not None:
         text += f"{'. Ergebnis:' if text else ' mit'} {gain_text(task.score)}"
@@ -190,6 +199,11 @@ def markdown(run):
     lines = [f"# {run}", ""]
     lines.append(f"- Status: {run.get_status_display()}. {run.ending}")
     lines.append(f"- Gedächtnis: {run.get_memory_mode_display()}")
+    # Nur nennen, was von der alten Fassung abweicht, damit alte Protokolle Wort für Wort gleich bleiben.
+    if run.turn_order == run.Order.RANDOM:
+        lines.append("- Reihenfolge: in jedem Takt neu ausgelost, jeder einmal je Takt")
+    if run.allow_gifts:
+        lines.append("- Geschenke sind erlaubt")
     lines.append(f"- Startzahl: {run.seed}, Takte: {run.takt}, Kosten: {run.cost:.4f} $")
     lines += ["", "## Agenten", ""]
     for agent in run.agents.all():

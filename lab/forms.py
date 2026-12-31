@@ -100,7 +100,7 @@ class ExperimentForm(forms.ModelForm):
     class Meta:
         model = Experiment
         fields = [
-            "name", "notes", "agents", "tasks", "memory_mode", "max_takts", "max_calls",
+            "name", "notes", "agents", "tasks", "turn_order", "allow_gifts", "memory_mode", "max_takts", "max_calls",
             "cost_limit", "analyst_provider", "analyst_model",
         ]  # fmt: skip
         widgets = {

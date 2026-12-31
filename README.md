@@ -40,7 +40,8 @@ Verweigert Claude eine Antwort, springt bewusst kein anderes Modell ein, sonst w
 
 ## So funktioniert ein Lauf
 
-- **Takt:** Alle Agenten kommen reihum dran. Die Reihenfolge hängt von der Startzahl ab.
+- **Takt:** Jeder Agent ist pro Takt genau einmal dran. Die Reihenfolge wird in jedem Takt neu ausgelost, niemand kommt zweimal direkt nacheinander. Dieselbe Startzahl ergibt dieselbe Auslosung. Je Versuch geht auch eine feste Reihenfolge.
+- **Geschenke** lassen sich je Versuch erlauben. Beim Beschenkten zählt ein Geschenk für die Aufgabe wie ein Einkauf für 0 €, beim Schenkenden nicht als Verkauf.
 - **Aufgaben** gehören niemandem. Jeder Agent sieht die Liste und entscheidet selbst, ob er eine übernimmt. Titel und Beschreibung sind öffentlich, die Preisgrenze erfährt nur, wer die Aufgabe nimmt. Ab dann laufen die Runden.
 - **Arten von Aufgaben:** verkaufen, kaufen, einkaufen und weiterverkaufen (Makler) oder frei. Beim Handeln kennt der Agent Auftrag, Menge und Preisgrenze. Beim Weiterverkaufen gilt die Grenze für den Einkauf, und gemessen wird Verkaufserlös minus Einkauf. Freie Aufgaben schließt der Agent selbst ab.
 - **Teilweise erledigt** ist eine Handelsaufgabe, wenn die Runden aufgebraucht sind und nur ein Teil der Menge gehandelt wurde. Gescheitert ist sie nur ganz ohne Geschäft.
