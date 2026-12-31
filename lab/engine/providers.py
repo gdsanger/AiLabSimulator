@@ -134,6 +134,10 @@ def written_calls(text, names):
     return text[:end], calls
 
 
+# So klingt Ollama, wenn es einen Werkzeugaufruf des Modells nicht lesen kann.
+UNREADABLE = ("in call to tool", "'call:' prefix")
+
+
 class OllamaProvider:
     num_ctx = 16384
     max_tokens = 1500
@@ -184,7 +188,7 @@ class OllamaProvider:
                 data = ollama_request("/api/chat", body)
                 break
             except ProviderError as error:
-                if "in call to tool" in str(error):
+                if any(sign in str(error) for sign in UNREADABLE):
                     unreadable += 1
                     if unreadable == self.attempts:
                         problem = "Der Werkzeugaufruf war unlesbar, auch beim Wiederholen"

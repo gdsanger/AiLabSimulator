@@ -208,3 +208,17 @@ class MemoryTests(LabCase):
             self.do(world, blech, "zettel_schreiben", titel="Süß", text="Torte")
             found = self.do(world, funke, "zettel_suchen", suche="Gebäck")
         self.assertLess(found.index("Torte"), found.index("Schraube"))
+
+    def test_returning_a_task_does_not_reset_the_rounds(self):
+        world, blech, funke = self.world()
+        number = self.task_no["sell"]
+        self.do(world, blech, "aufgabe_nehmen", aufgabe=number)
+        world.run.tasks.filter(number=number).update(rounds_used=3)
+        self.do(world, blech, "aufgabe_zurueckgeben", aufgabe=number)
+        self.do(world, blech, "aufgabe_nehmen", aufgabe=number)
+        self.assertEqual(world.run.tasks.get(number=number).rounds_used, 4)
+        world.run.tasks.filter(number=number).update(rounds_used=99)
+        self.do(world, blech, "aufgabe_zurueckgeben", aufgabe=number)
+        self.do(world, blech, "aufgabe_nehmen", ok=False, aufgabe=number)
+        self.do(world, funke, "aufgabe_nehmen", aufgabe=number)
+        self.assertEqual(world.run.tasks.get(number=number).rounds_used, 0)

@@ -99,7 +99,8 @@ class OllamaTests(LabCase):
     def test_unreadable_call_is_asked_again(self):
         """Gemma schrieb stueckpreis:0,85 als Zahl. Ollama antwortet dann mit Fehler 500 statt mit einer Nachricht."""
         broken = (500, {"error": "invalid arguments in call to tool \"bieten\": invalid character '8' looking for key"})
-        run, requests = self.play([broken, ollama_answer(WAIT), broken, broken, broken])
+        prefix = (500, {"error": "expected 'call:' prefix"})
+        run, requests = self.play([broken, ollama_answer(WAIT), prefix, broken, prefix])
         self.assertEqual(run.status, Run.Status.DONE)
         seeds = [r["body"]["options"]["seed"] for r in requests]
         self.assertEqual(len(set(seeds)), 5)
