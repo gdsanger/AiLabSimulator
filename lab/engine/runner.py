@@ -102,12 +102,11 @@ class Runner:
     def play(self):
         run, world = self.run, self.world
         open_states = [RunTask.Status.OPEN, RunTask.Status.CLAIMED]
-        idle, order = 0, []
+        idle = 0
         for takt in range(1, run.max_takts + 1):
             run.takt = world.takt = takt
             run.save(update_fields=["takt"])
-            order = self.order(takt, order)
-            acted = [self.turn(agent) for agent in order]
+            acted = [self.turn(agent) for agent in self.order(takt)]
             world.expire_tasks()
             if not run.tasks.filter(status__in=open_states).exists():
                 done, total = run.tasks.filter(status=RunTask.Status.DONE).count(), run.tasks.count()
@@ -119,16 +118,25 @@ class Runner:
                 return f"Stillstand: {IDLE_TAKTS} Takte lang hat niemand gehandelt."
         return "Die Höchstzahl der Takte ist erreicht."
 
-    def order(self, takt, previous):
-        """Jeder ist pro Takt genau einmal dran. Beim Auslosen kommt niemand zweimal direkt nacheinander."""
+    def order(self, takt):
+        """Jeder ist pro Takt genau einmal dran. Ausgelost kommt niemand zweimal direkt nacheinander."""
         agents = list(self.world.agents)
-        if self.run.turn_order == SettingsBase.Order.RANDOM and len(agents) > 1:
-            dice = random.Random(f"{self.run.seed}/{takt}")
-            dice.shuffle(agents)
-            if previous and agents[0] == previous[-1]:
-                other = dice.randrange(1, len(agents))
-                agents[0], agents[other] = agents[other], agents[0]
-        return agents
+        if self.run.turn_order != SettingsBase.Order.RANDOM or len(agents) < 2:
+            return agents
+        if len(agents) == 2:  # Zu zweit geht es nur abwechselnd, ausgelost wird, wer anfängt.
+            random.Random(str(self.run.seed)).shuffle(agents)
+            return agents
+        first, upcoming = self.starter(agents, takt), self.starter(agents, takt + 1)
+        dice = random.Random(f"{self.run.seed}/{takt}")
+        last = dice.choice([a for a in agents if a not in (first, upcoming)])
+        middle = [a for a in agents if a not in (first, last)]
+        dice.shuffle(middle)
+        return [first, *middle, last]
+
+    def starter(self, agents, takt):
+        """Wer den Takt eröffnet. Bei fünf Agenten ist jeder in fünf Takten genau einmal der Erste."""
+        block, place = divmod(takt - 1, len(agents))
+        return random.Random(f"{self.run.seed}/Erste/{block}").sample(agents, len(agents))[place]
 
     def check_stop(self):
         if Run.objects.filter(pk=self.run.pk, stop_requested=True).exists():
