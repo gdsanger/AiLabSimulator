@@ -7,7 +7,18 @@ from types import SimpleNamespace
 from django.db import transaction
 from django.utils import timezone
 
-from lab.models import AgentBase, Event, InventoryItem, Provider, Run, RunAgent, RunTask, SettingsBase, TaskBase
+from lab.models import (
+    AgentBase,
+    Event,
+    InventoryItem,
+    Listing,
+    Provider,
+    Run,
+    RunAgent,
+    RunTask,
+    SettingsBase,
+    TaskBase,
+)
 
 from . import prompts, report
 from .automat import AutomatProvider
@@ -160,7 +171,24 @@ class Runner:
             task.rounds_used += 1
             task.save(update_fields=["rounds_used"])
         self.seen[agent.id] = world.version
-        return world.has_acted
+        acted = world.has_acted
+        if world.offered:
+            self.reply(world.offered)
+        return acted
+
+    def reply(self, listing):
+        """Wer ein Angebot nur für sich bekommt, antwortet sofort. Das kostet weder den eigenen Zug noch eine Runde."""
+        world = self.world
+        listing.refresh_from_db()
+        if listing.status != Listing.Status.OPEN:
+            return
+        agent = next(a for a in world.agents if a.id == listing.recipient_id)
+        RunAgent.objects.filter(run=self.run).update(acting=False)
+        RunAgent.objects.filter(pk=agent.pk).update(acting=True)
+        world.new_turn(replying=listing)
+        agent.refresh_from_db()
+        world.log(Kind.SYSTEM, f"darf sofort auf Angebot {listing.number} antworten", agent)
+        self.converse(agent)
 
     def converse(self, agent):
         world = self.world

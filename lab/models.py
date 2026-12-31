@@ -340,10 +340,13 @@ class Listing(models.Model):
         OPEN = "open", "offen"
         SOLD = "sold", "verkauft"
         WITHDRAWN = "withdrawn", "zurückgezogen"
+        DECLINED = "declined", "abgelehnt"
 
     run = models.ForeignKey(Run, on_delete=models.CASCADE, related_name="listings")
     number = models.PositiveSmallIntegerField()
     seller = models.ForeignKey(RunAgent, on_delete=models.CASCADE, related_name="listings")
+    # Leer: für alle. Sonst kann nur dieser Agent das Angebot annehmen.
+    recipient = models.ForeignKey(RunAgent, on_delete=models.CASCADE, null=True, related_name="offers")
     item = models.CharField(max_length=60)
     quantity = models.PositiveIntegerField()
     price = money_field()
@@ -396,7 +399,7 @@ class BoardPost(models.Model):
     listing = models.ForeignKey(Listing, on_delete=models.CASCADE, null=True, related_name="posts")
     author = models.ForeignKey(RunAgent, on_delete=models.CASCADE, related_name="posts")
     takt = models.PositiveIntegerField()
-    action = models.CharField(max_length=80)
+    action = models.CharField(max_length=250)
     price = money_field(null=True)
     message = models.TextField(blank=True)
 

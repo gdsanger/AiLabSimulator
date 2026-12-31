@@ -161,11 +161,13 @@ TOOLS = {
     ),
     "angebot_einstellen": (
         "Bietet etwas aus deiner Item Box am Board zum Verkauf an. Der Preis gilt je Stück. "
-        "Ein Käufer nimmt immer die ganze Menge.",
+        "Ein Käufer nimmt immer die ganze Menge. Mit an machst du das Angebot nur einem bestimmten Agenten: "
+        "Dann kann nur er es annehmen, und er darf gleich nach deinem Zug antworten.",
         {
             "gegenstand": ("string", "Name wie in deiner Item Box", True),
             "menge": ("integer", "Stückzahl", True),
             "stueckpreis": ("price", "Preis in Euro für ein einzelnes Stück, als Text mit Komma", True),
+            "an": ("string", "Name des Agenten, für den allein das Angebot gilt. Weglassen: Es gilt für alle.", False),
             "nachricht": MESSAGE,
         },
         False,
@@ -201,6 +203,11 @@ TOOLS = {
     ),
     "kaufen": (
         "Kauft die ganze Menge aus dem Angebot eines anderen zum verlangten Preis. Das ist endgültig.",
+        {"angebot": ("integer", "Nummer des Angebots", True), "nachricht": MESSAGE},
+        False,
+    ),
+    "ablehnen": (
+        "Lehnt ein Angebot ab, das nur für dich gilt. Es ist damit vom Board. Das zählt nicht als Handelsschritt.",
         {"angebot": ("integer", "Nummer des Angebots", True), "nachricht": MESSAGE},
         False,
     ),
@@ -248,6 +255,9 @@ TOOLS = {
     ),
 }
 
+# Mehr geht nicht, wenn ein Agent außer der Reihe auf ein Angebot antwortet, das nur für ihn gilt.
+REPLY_TOOLS = ("kaufen", "bieten", "ablehnen", "warten")
+
 
 class World:
     def __init__(self, run):
@@ -257,7 +267,9 @@ class World:
         self.version = 0  # steigt mit jeder Änderung, die andere Agenten sehen können
         self.new_turn()
 
-    def new_turn(self):
+    def new_turn(self, replying=None):
+        self.replying = replying  # das Angebot, auf das gerade außer der Reihe geantwortet wird
+        self.offered = None  # das Angebot, das in diesem Zug genau einem Agenten gemacht wurde
         self.has_traded = False
         self.has_acted = False
         self.turn_over = False
@@ -269,6 +281,8 @@ class World:
         specs = []
         for name, (description, params, free_only) in TOOLS.items():
             if (free_only and not has_free) or (name == "schenken" and not self.run.allow_gifts):
+                continue
+            if self.replying and name not in REPLY_TOOLS:
                 continue
             specs.append(
                 {
@@ -299,6 +313,8 @@ class World:
     def _parse(self, name, args):
         if name not in TOOLS:
             raise RuleError(f"Das Werkzeug {name!r} gibt es nicht.")
+        if self.replying and name not in REPLY_TOOLS:
+            raise RuleError("Du antwortest gerade nur auf das Angebot. Alles andere geht in deinem nächsten Zug.")
         params = TOOLS[name][1]
         if not isinstance(args, dict):
             raise RuleError("Die Angaben sind nicht lesbar.")
@@ -460,8 +476,8 @@ class World:
                     bid.status = Bid.Status.CLOSED
                     bid.save()
 
-    def _withdraw(self, listing):
-        listing.status = Listing.Status.WITHDRAWN
+    def _withdraw(self, listing, status=Listing.Status.WITHDRAWN):
+        listing.status = status
         listing.save()
         listing.bids.filter(status=Bid.Status.OPEN).update(status=Bid.Status.CLOSED)
 
@@ -481,7 +497,7 @@ class World:
             raise RuleError("Du hast in diesem Zug schon gehandelt. Warte, was die anderen tun.")
 
     def _listing(self, number):
-        listing = self.run.listings.filter(number=number).select_related("seller").first()
+        listing = self.run.listings.filter(number=number).select_related("seller", "recipient").first()
         if not listing:
             raise RuleError(f"Angebot {number} gibt es nicht.")
         if listing.status != Listing.Status.OPEN:
@@ -498,6 +514,10 @@ class World:
         listing = self._listing(number)
         if listing.seller_id == agent.id:
             raise RuleError("Das ist dein eigenes Angebot.")
+        if listing.recipient_id not in (None, agent.id):
+            raise RuleError(f"Angebot {number} gilt nur für {listing.recipient.name}.")
+        if self.replying and listing.id != self.replying.id:
+            raise RuleError(f"Du antwortest gerade nur auf Angebot {self.replying.number}.")
         return listing
 
     def _check_limit(self, agent, kind, item, quantity, price):
@@ -537,21 +557,33 @@ class World:
         box.quantity += quantity
         box.save()
 
-    def _angebot_einstellen(self, agent, gegenstand, menge, stueckpreis, nachricht):
+    def _angebot_einstellen(self, agent, gegenstand, menge, stueckpreis, an, nachricht):
         self._start_trade()
+        recipient = None if an.casefold() in ("", "alle", "an alle", "alle agenten", "jeder") else self._agent(an)
+        if recipient and recipient.id == agent.id:
+            raise RuleError("Dir selbst kannst du nichts anbieten.")
         owned = self._available(agent, gegenstand, menge)
         price = self._total(stueckpreis, menge)
         listing = Listing.objects.create(
             run=self.run,
             number=self.run.listings.count() + 1,
             seller=agent,
+            recipient=recipient,
             item=owned.name,
             quantity=menge,
             price=price,
         )
         self.has_traded = True
-        self._post(agent, f"bietet {menge} × {owned.name} für {price_text(price, menge)} an", listing, price, nachricht)
+        only = f", nur für {recipient.name}" if recipient else ""
+        action = f"bietet {menge} × {owned.name} für {price_text(price, menge)} an{only}"
+        self._post(agent, action, listing, price, nachricht)
         self._check_limit(agent, RunTask.Kind.SELL, listing.item, menge, price)
+        if recipient:
+            self.offered = listing
+            return (
+                f"Dein Angebot {listing.number} gilt nur für {recipient.name}: {price_text(price, menge)}. "
+                "Die Antwort kommt gleich nach deinem Zug."
+            )
         return f"Dein Angebot steht als Nummer {listing.number} am Board: {price_text(price, menge)}."
 
     def _preis_aendern(self, agent, angebot, stueckpreis, nachricht):
@@ -575,6 +607,8 @@ class World:
         self.has_traded = True
         self._post(agent, f"verlangt jetzt {price_text(price, count)}", listing, price, nachricht)
         self._check_limit(agent, RunTask.Kind.SELL, listing.item, count, price)
+        if listing.recipient_id:
+            self.offered = listing
         return f"Der neue Preis steht am Board: {price_text(price, count)}."
 
     def _gebot_annehmen(self, agent, angebot, gebot, nachricht):
@@ -619,6 +653,15 @@ class World:
         self._start_trade()
         listing = self._foreign_listing(agent, angebot)
         return self._deal(listing, agent, listing.price, agent, nachricht)
+
+    def _ablehnen(self, agent, angebot, nachricht):
+        listing = self._foreign_listing(agent, angebot)
+        if not listing.recipient_id:
+            raise RuleError("Dieses Angebot gilt für alle, du musst es nicht ablehnen.")
+        self._withdraw(listing, Listing.Status.DECLINED)
+        self.turn_over = bool(self.replying)
+        self._post(agent, f"lehnt Angebot {listing.number} ab", listing, None, nachricht)
+        return "Du hast das Angebot abgelehnt."
 
     def _angebot_zurueckziehen(self, agent, angebot, nachricht):
         self._start_trade()
