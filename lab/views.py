@@ -150,7 +150,7 @@ def experiment_detail(request, pk):
         "total": comparison(runs),
         "start_form": StartForm(initial={"seed": min(last + 1, 1000)}),
         "has_claude": experiment.analyst_provider == Provider.CLAUDE
-        or any(a.provider == Provider.CLAUDE for a in experiment.agents.all()),
+        or any(a.provider == Provider.CLAUDE for a in [*experiment.agents.all(), experiment.price_agent] if a),
     }
     return render(request, "lab/experiment_detail.html", context)
 
@@ -185,6 +185,7 @@ def state_context(run):
         "agents": agents,
         "tasks": run.tasks.select_related("assignee").prefetch_related("results__author"),
         "listings": sorted(listings, key=lambda x: (x.status != Listing.Status.OPEN, -x.number)),
+        "prices": run.prices.order_by("-id")[:6],
         "chatter": run.posts.filter(listing=None).select_related("author").order_by("-id")[:10],
         "ahead": Run.objects.filter(status=Run.Status.QUEUED, id__lt=run.id).count()
         if run.status == Run.Status.QUEUED

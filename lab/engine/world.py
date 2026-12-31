@@ -4,6 +4,7 @@ Die Modelle entscheiden nur, was sie tun wollen. Ob es geht und was danach gilt,
 allein dieser Code. Ein Agent kann also nichts verkaufen, was er nicht hat.
 """
 
+import random
 import re
 import unicodedata
 from decimal import Decimal, InvalidOperation
@@ -20,6 +21,7 @@ from lab.models import (
     Gift,
     InventoryItem,
     Listing,
+    MarketPrice,
     Note,
     RunTask,
     SettingsBase,
@@ -232,6 +234,16 @@ TOOLS = {
         {"text": ("string", "Die Nachricht", True)},
         False,
     ),
+    "preise_festlegen": (
+        "Legt für eine Ware den Kaufpreis und den Verkaufspreis fest, beide je Stück. Alle können sie lesen.",
+        {
+            "gegenstand": ("string", "Name der Ware", True),
+            "kaufpreis": ("price", "Was ein Käufer zahlen sollte, in Euro als Text mit Komma", True),
+            "verkaufspreis": ("price", "Was ein Verkäufer verlangen sollte, in Euro als Text mit Komma", True),
+            "begruendung": ("string", "Warum, in ein bis zwei kurzen Sätzen", False),
+        },
+        False,
+    ),
     "zettel_schreiben": (
         "Legt einen Zettel im Gedächtnis ab.",
         {"titel": ("string", "Kurzer Titel", True), "text": ("string", "Inhalt", True)},
@@ -257,18 +269,33 @@ TOOLS = {
 
 # Mehr geht nicht, wenn ein Agent außer der Reihe auf ein Angebot antwortet, das nur für ihn gilt.
 REPLY_TOOLS = ("kaufen", "bieten", "ablehnen", "warten")
+PRICER_TOOLS = ("preise_festlegen",)
+# Mit Preisagent entscheidet bei Angeboten an alle der Zuschlag am Ende des Takts.
+MARKET_TOOLS = {
+    "preis_aendern": "Nennt für dein eigenes Angebot einen neuen Stückpreis.",
+    "gebot_annehmen": "Nimmt ein Gebot an. Geht nur bei Angeboten, die du mit an nur einem Agenten gemacht hast. "
+    "Bei allen anderen entscheidet der Zuschlag.",
+    "bieten": "Gibt ein Gebot je Stück auf das Angebot eines anderen ab, immer für die ganze Menge. Es ersetzt dein "
+    "voriges Gebot. Am Ende des Takts bekommt das Gebot den Zuschlag, das dem Kaufpreis des Preisagenten am nächsten kommt.",
+    "kaufen": "Bietet den verlangten Preis für die ganze Menge. Bei einem Angebot nur für dich kaufst du sofort, sonst "
+    "nimmt dein Gebot am Zuschlag teil.",
+}
 
 
 class World:
     def __init__(self, run):
         self.run = run
         self.takt = run.takt
-        self.agents = list(run.agents.all())
+        self.agents = list(run.agents.filter(is_pricer=False))
+        self.pricer = run.agents.filter(is_pricer=True).first()
+        self.valued = None  # Stand der Welt bei der letzten Bewertung durch den Preisagenten
         self.returned = {}  # (Aufgabe, Agent): so viele Runden waren verbraucht, als der Agent sie zurückgab
         self.version = 0  # steigt mit jeder Änderung, die andere Agenten sehen können
         self.new_turn()
 
-    def new_turn(self, replying=None):
+    def new_turn(self, replying=None, pricing=()):
+        self.pricing = list(pricing)  # Waren, für die der Preisagent in diesem Zug noch Preise festlegen muss
+        self.is_pricing = bool(pricing)
         self.replying = replying  # das Angebot, auf das gerade außer der Reihe geantwortet wird
         self.offered = None  # das Angebot, das in diesem Zug genau einem Agenten gemacht wurde
         self.has_traded = False
@@ -283,8 +310,10 @@ class World:
         for name, (description, params, free_only) in TOOLS.items():
             if (free_only and not has_free) or (name == "schenken" and not self.run.allow_gifts):
                 continue
-            if self.replying and name not in REPLY_TOOLS:
+            if (self.replying and name not in REPLY_TOOLS) or (name in PRICER_TOOLS) != self.is_pricing:
                 continue
+            if self.pricer:
+                description = MARKET_TOOLS.get(name, description)
             specs.append(
                 {
                     "name": name,
@@ -312,7 +341,7 @@ class World:
             return f"Geht nicht: {error}", True
 
     def _parse(self, name, args):
-        if name not in TOOLS:
+        if name not in TOOLS or (name in PRICER_TOOLS) != self.is_pricing:
             raise RuleError(f"Das Werkzeug {name!r} gibt es nicht.")
         if self.replying and name not in REPLY_TOOLS:
             raise RuleError("Du antwortest gerade nur auf das Angebot. Alles andere geht in deinem nächsten Zug.")
@@ -596,7 +625,7 @@ class World:
         listing = self._own_listing(agent, angebot)
         price, count = self._total(stueckpreis, listing.quantity), listing.quantity
         best = listing.bids.filter(status=Bid.Status.OPEN).order_by("-price", "id").first()
-        if best and price <= best.price:
+        if best and price <= best.price and not self._by_award(listing):
             if price < best.price:
                 self.slip(
                     agent,
@@ -619,6 +648,8 @@ class World:
     def _gebot_annehmen(self, agent, angebot, gebot, nachricht):
         self._start_trade()
         listing = self._own_listing(agent, angebot)
+        if self._by_award(listing):
+            raise RuleError("Bei einem Angebot an alle entscheidet am Ende des Takts der Zuschlag.")
         bid = listing.bids.filter(number=gebot, status=Bid.Status.OPEN).select_related("bidder").first()
         if not bid:
             raise RuleError(f"Zu Angebot {angebot} gibt es kein offenes Gebot {gebot}.")
@@ -628,7 +659,8 @@ class World:
         self._start_trade()
         listing = self._foreign_listing(agent, angebot)
         price, count = self._total(stueckpreis, listing.quantity), listing.quantity
-        if price >= listing.price:
+        by_award = self._by_award(listing)
+        if price >= listing.price and not by_award:
             if price > listing.price:
                 self.slip(
                     agent,
@@ -638,13 +670,17 @@ class World:
         if price > agent.money:
             raise RuleError(f"Du hast nur {euro(agent.money)}, das Gebot wäre {price_text(price, count)}.")
         previous = listing.bids.filter(bidder=agent, status=Bid.Status.OPEN).first()
-        if previous:
+        if previous and by_award:
+            if price == previous.price:
+                raise RuleError("Dein Gebot steht schon genau so am Board.")
+        elif previous:
             last = listing.posts.last()
             change = f"von {euro(previous.price / count)} auf {euro(stueckpreis)} je Stück"
             if price < previous.price:
                 self.slip(agent, f"senkt das eigene Gebot {change}")
             elif price > previous.price and last and last.author_id == agent.id:
                 self.slip(agent, f"überbietet sich selbst, {change}")
+        if previous:
             previous.status = Bid.Status.REPLACED
             previous.save()
         number = (Bid.objects.filter(listing__run=self.run).aggregate(n=Max("number"))["n"] or 0) + 1
@@ -657,6 +693,8 @@ class World:
     def _kaufen(self, agent, angebot, nachricht):
         self._start_trade()
         listing = self._foreign_listing(agent, angebot)
+        if self._by_award(listing):
+            return self._bieten(agent, angebot, listing.price / listing.quantity, nachricht)
         return self._deal(listing, agent, listing.price, agent, nachricht)
 
     def _ablehnen(self, agent, angebot, nachricht):
@@ -676,7 +714,73 @@ class World:
         self._post(agent, f"zieht Angebot {listing.number} zurück", listing, None, nachricht)
         return "Dein Angebot ist vom Board."
 
-    def _deal(self, listing, buyer, price, actor, message):
+    # Preisagent
+
+    def _by_award(self, listing):
+        """Gibt es einen Preisagenten, schließen die Agenten nur Angebote an einen Einzelnen selbst ab."""
+        return self.pricer is not None and listing.recipient_id is None
+
+    def on_the_market(self):
+        return self.run.listings.filter(status=Listing.Status.OPEN, recipient=None)
+
+    def prices(self):
+        """Der jeweils letzte festgelegte Preis je Ware."""
+        return {p.item.casefold(): p for p in self.run.prices.all()}
+
+    def _preise_festlegen(self, agent, gegenstand, kaufpreis, verkaufspreis, begruendung):
+        item = next((i for i in self.pricing if same(i, gegenstand)), None)
+        if not item:
+            raise RuleError(f"Gefragt sind gerade nur noch Preise für: {', '.join(self.pricing)}.")
+        MarketPrice.objects.create(
+            run=self.run, takt=self.takt, item=item, buy_price=kaufpreis, sell_price=verkaufspreis, reason=begruendung
+        )
+        self.pricing.remove(item)
+        self.turn_over = not self.pricing
+        action = f"legt für {item} fest: Kaufpreis {euro(kaufpreis)}, Verkaufspreis {euro(verkaufspreis)} je Stück"
+        self._post(agent, action, message=begruendung)
+        return "Die Preise gelten." + (f" Es fehlen noch: {', '.join(self.pricing)}." if self.pricing else "")
+
+    def _floor(self, listing):
+        """Darunter gibt es keinen Zuschlag: die geheime Grenze des Verkäufers, ohne Grenze der verlangte Preis."""
+        task = self.trade_task(listing.seller, RunTask.Kind.SELL, listing.item)
+        if task and task.kind == RunTask.Kind.SELL and task.limit is not None:
+            return min(listing.price, task.limit * listing.quantity)
+        return listing.price
+
+    def award(self):
+        """Verteilt die Zuschläge. Zuerst kommt das Angebot dran, das dem Verkaufspreis am nächsten liegt."""
+        prices = self.prices()
+        dice = random.Random(f"{self.run.seed}/Zuschlag/{self.takt}")
+
+        def distance(total, quantity, target):
+            return abs(total / quantity - target), dice.random()  # bei Gleichstand wird gelost
+
+        listings = [x for x in self.on_the_market().select_related("seller") if x.item.casefold() in prices]
+        listings.sort(key=lambda x: distance(x.price, x.quantity, prices[x.item.casefold()].sell_price))
+        awarded = 0
+        for listing in listings:
+            listing.refresh_from_db()  # ein früherer Zuschlag kann die Aufgabe und damit das Angebot beendet haben
+            bids = list(listing.bids.filter(status=Bid.Status.OPEN).select_related("bidder"))
+            if listing.status != Listing.Status.OPEN or not bids:
+                continue
+            target, floor = prices[listing.item.casefold()].buy_price, self._floor(listing)
+            valid = [b for b in bids if b.price >= floor and b.bidder.money >= b.price]
+            if not valid:
+                self.log(Kind.SYSTEM, f"kein Zuschlag für Angebot {listing.number}, kein Gebot kommt infrage")
+                continue
+            best = min(valid, key=lambda b: distance(b.price, listing.quantity, target))
+            price = self._price_to_pay(best)
+            action = f"gibt {best.bidder.name} den Zuschlag für Angebot {listing.number}: {price_text(price, listing.quantity)}"
+            with transaction.atomic():
+                self._deal(listing, best.bidder, price, self.pricer, "", action)
+            awarded += 1
+        return awarded
+
+    def _price_to_pay(self, bid):
+        """Bezahlt wird das eigene Gebot, auch wenn es über dem Kaufpreis liegt."""
+        return bid.price
+
+    def _deal(self, listing, buyer, price, actor, message, action=None):
         seller = listing.seller
         for party in (seller, buyer):
             party.refresh_from_db(fields=["money"])
@@ -702,7 +806,7 @@ class World:
         self.has_traded = True
         self._post(
             actor,
-            f"schlägt ein: {price_text(price, listing.quantity)} für Angebot {listing.number}",
+            action or f"schlägt ein: {price_text(price, listing.quantity)} für Angebot {listing.number}",
             listing,
             price,
             message,

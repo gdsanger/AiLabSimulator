@@ -37,19 +37,26 @@ def copy_fields(base, source):
 @transaction.atomic
 def create_run(experiment, seed):
     run = Run.objects.create(experiment=experiment, seed=seed, **copy_fields(SettingsBase, experiment))
+    pricer = experiment.price_agent
     agents = list(experiment.agents.all())
     random.Random(seed).shuffle(agents)  # Reihenfolge je Startzahl, damit nicht immer derselbe beginnt
     names = set()
-    for position, agent in enumerate(agents):
+    for position, agent in enumerate([*agents, pricer] if pricer else agents):
         fields = copy_fields(AgentBase, agent)
+        is_pricer = position == len(agents)
+        if is_pricer:  # Er handelt nicht mit, also braucht er weder Geld noch Ware.
+            fields["start_money"] = 0
         base, number = agent.name, 2
         while fields["name"].casefold() in names:
             fields["name"] = f"{base[:36]} {number}"
             number += 1
         names.add(fields["name"].casefold())
-        run_agent = RunAgent.objects.create(run=run, agent=agent, position=position, money=agent.start_money, **fields)
+        run_agent = RunAgent.objects.create(
+            run=run, agent=agent, position=position, money=fields["start_money"], is_pricer=is_pricer, **fields
+        )
+        items = {} if is_pricer else agent.start_items
         InventoryItem.objects.bulk_create(
-            InventoryItem(owner=run_agent, name=name, quantity=quantity) for name, quantity in agent.start_items.items()
+            InventoryItem(owner=run_agent, name=name, quantity=quantity) for name, quantity in items.items()
         )
     for number, task in enumerate(experiment.tasks.all(), 1):
         RunTask.objects.create(run=run, number=number, **copy_fields(TaskBase, task))
@@ -85,7 +92,7 @@ class Runner:
         run.status, run.started_at = Run.Status.RUNNING, timezone.now()
         run.save(update_fields=["status", "started_at"])
         try:
-            for agent in world.agents:
+            for agent in [*world.agents, world.pricer] if world.pricer else world.agents:
                 self.provider(agent)
             ending = self.play()
             status = Run.Status.DONE
@@ -118,6 +125,7 @@ class Runner:
             run.takt = world.takt = takt
             run.save(update_fields=["takt"])
             acted = [self.turn(agent) for agent in self.order(takt)]
+            acted.append(self.market())
             world.expire_tasks()
             if not run.tasks.filter(status__in=open_states).exists():
                 done, total = run.tasks.filter(status=RunTask.Status.DONE).count(), run.tasks.count()
@@ -176,6 +184,24 @@ class Runner:
             self.reply(world.offered)
         return acted
 
+    def market(self):
+        """Am Ende des Takts legt der Preisagent Preise fest, danach gibt es die Zuschläge. Ohne Neues am Board nicht."""
+        world = self.world
+        items = {x.item.casefold(): x.item for x in world.on_the_market()} if world.pricer else {}
+        if not items or world.valued == world.version:
+            return False
+        self.check_stop()
+        RunAgent.objects.filter(run=self.run).update(acting=False)
+        RunAgent.objects.filter(pk=world.pricer.pk).update(acting=True)
+        world.new_turn(pricing=items.values())
+        self.converse(world.pricer)
+        if world.pricing:
+            missing = ", ".join(world.pricing)
+            world.log(Kind.SYSTEM, f"legt keinen Preis fest für {missing}, ein früherer gilt weiter", world.pricer)
+        awarded = world.award()
+        world.valued = world.version
+        return awarded > 0
+
     def reply(self, listing):
         """Wer ein Angebot nur für sich bekommt, antwortet sofort. Das kostet weder den eigenen Zug noch eine Runde."""
         world = self.world
@@ -192,11 +218,13 @@ class Runner:
 
     def converse(self, agent):
         world = self.world
-        system = prompts.system_prompt(agent, self.run)
-        messages = [{"role": "user", "text": prompts.situation(world, agent)}]
+        system = prompts.system_prompt(agent, self.run, world.pricer)
+        view = prompts.market_situation(world) if world.is_pricing else prompts.situation(world, agent)
+        messages = [{"role": "user", "text": view}]
+        max_calls = max(self.run.max_calls, len(world.pricing) + 2) if world.is_pricing else self.run.max_calls
         tools = world.tool_specs()
         used, nudged = 0, False
-        while used < self.run.max_calls and not world.turn_over:
+        while used < max_calls and not world.turn_over:
             self.check_stop()
             reply = self.ask(agent, system, messages, tools)
             thought = reply.text or reply.thinking
@@ -212,11 +240,11 @@ class Runner:
                     return
                 nudged = True
                 world.log(Kind.SYSTEM, "fragt nach, weil in der Antwort kein Werkzeugaufruf stand", agent, nudge=True)
-                messages.append({"role": "user", "text": prompts.NUDGE})
+                messages.append({"role": "user", "text": prompts.PRICER_NUDGE if world.is_pricing else prompts.NUDGE})
                 continue
             results = []
             for call in reply.calls:
-                if used >= self.run.max_calls or world.turn_over:
+                if used >= max_calls or world.turn_over:
                     text, is_error = "Nicht ausgeführt, dein Zug ist zu Ende.", True
                 else:
                     used += 1

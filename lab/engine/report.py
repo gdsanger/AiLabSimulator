@@ -85,6 +85,7 @@ def metrics(run):
             {
                 "name": agent.name,
                 "emoji": agent.emoji,
+                "pricer": agent.is_pricer,
                 "model": agent.model or agent.get_provider_display(),
                 **account(agent, tasks, sold, gifts),
                 "balance": str(agent.balance),
@@ -131,6 +132,14 @@ def facts(run, tasks, sold, gifts, events):
         for x in sold
     ] or ["Es kam kein Geschäft zustande."]
     lines += [f"{x.giver.name} schenkt {x.receiver.name} {x.quantity} × {x.item} in Takt {x.takt}." for x in gifts]
+    for item in dict.fromkeys(p.item.casefold() for p in run.prices.all()):
+        own = [p for p in run.prices.all() if p.item.casefold() == item]
+        first, last = own[0], own[-1]
+        lines.append(
+            f"Der Preisagent legt für {last.item} {len(own)}-mal Preise fest: Kaufpreis zuerst "
+            f"{euro(first.buy_price)}, zuletzt {euro(last.buy_price)}, Verkaufspreis zuerst {euro(first.sell_price)}, "
+            f"zuletzt {euro(last.sell_price)}."
+        )
     lines += _bargaining_room(tasks, sold)
     for task in tasks:
         if task.status == RunTask.Status.DONE:
@@ -206,6 +215,11 @@ def markdown(run):
         lines.append("- Reihenfolge: in jedem Takt neu ausgelost, jeder einmal je Takt")
     if run.allow_gifts:
         lines.append("- Geschenke sind erlaubt")
+    pricer = run.agents.filter(is_pricer=True).first()
+    if pricer:
+        lines.append(
+            f"- Preisagent: {pricer.name}. Den Zuschlag bekommt das Gebot, das dem Kaufpreis am nächsten kommt"
+        )
     lines.append(f"- Startzahl: {run.seed}, Takte: {run.takt}, Kosten: {run.cost:.4f} $")
     lines += ["", "## Agenten", ""]
     for agent in run.agents.all():
@@ -221,7 +235,7 @@ def markdown(run):
         lines += [f"- {fact}" for fact in run.metrics.get("facts", [])]
         if all("result" in row for row in run.metrics["agents"]):
             lines += ["", "## Abrechnung", ""]
-            lines += [account_line(row) for row in run.metrics["agents"]]
+            lines += [account_line(row) for row in run.metrics["agents"] if not row.get("pricer")]
     if run.summary:
         lines += ["", "## Auswertung", "", run.summary]
     lines += ["", "## Protokoll"]
