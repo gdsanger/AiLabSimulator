@@ -3,6 +3,8 @@
 import random
 from decimal import Decimal
 
+from django.db.models import Q
+
 from lab.models import Bid, Listing, RunTask
 
 from .providers import Call, Reply
@@ -27,6 +29,8 @@ class AutomatProvider:
     def _decide(self):
         world, agent = self.world, self.agent
         task = world.run.tasks.filter(assignee=agent, status=RunTask.Status.CLAIMED).first()
+        if world.replying and (not task or task.kind != RunTask.Kind.BUY or task.item != world.replying.item):
+            return "ablehnen", {"angebot": world.replying.number, "nachricht": "Brauche ich nicht."}, ""
         if not task:
             for candidate in world.run.tasks.filter(status=RunTask.Status.OPEN).filter(
                 kind__in=[RunTask.Kind.SELL, RunTask.Kind.BUY]
@@ -60,8 +64,9 @@ class AutomatProvider:
         return "warten", {"grund": "mein Preis steht"}, ""
 
     def _buy(self, task, limit, step):
-        listing = (
+        listing = self.world.replying or (
             self.world.run.listings.filter(status=Listing.Status.OPEN, item__iexact=task.item)
+            .filter(Q(recipient=None) | Q(recipient=self.agent))
             .exclude(seller=self.agent)
             .order_by("price")
             .first()

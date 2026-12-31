@@ -177,7 +177,9 @@ def start(request, pk):
 
 def state_context(run):
     agents = run.agents.prefetch_related("box", "notes")
-    listings = run.listings.select_related("seller", "buyer").prefetch_related("posts__author", "bids__bidder")
+    listings = run.listings.select_related("seller", "buyer", "recipient").prefetch_related(
+        "posts__author", "bids__bidder"
+    )
     return {
         "run": run,
         "agents": agents,

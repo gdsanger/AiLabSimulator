@@ -46,7 +46,7 @@ input, select, textarea { font: inherit; color: inherit; background: var(--bg); 
 .item { margin-left: .5rem; padding: .1rem .5rem; background: var(--bg); border-radius: 6px; }
 .tasks { list-style: none; padding: 0; margin: 0; } .tasks li { margin-bottom: .5rem; }
 blockquote { margin: .4rem 0; padding: .4rem .7rem; border-left: 3px solid var(--line); overflow-wrap: anywhere; }
-.listing { border-top: 1px solid var(--line); } .listing.withdrawn { opacity: .65; } .price { font-size: 1.2rem; color: var(--accent); }
+.listing { border-top: 1px solid var(--line); } .listing.withdrawn, .listing.declined { opacity: .65; } .price { font-size: 1.2rem; color: var(--accent); }
 .bubble { width: fit-content; max-width: 85%; margin: .4rem 0; padding: .4rem .8rem; border-radius: 4px 14px 14px; background: color-mix(in srgb, var(--agent) 16%, var(--panel)); border: 1px solid var(--agent); overflow-wrap: anywhere; }
 .bubble.right { margin-left: auto; border-radius: 14px 4px 14px 14px; } .bubble p { margin: .1rem 0; } .bubble small { color: var(--muted); }
 .log ol { list-style: none; margin: 0; padding: 0; max-height: 85vh; overflow-y: auto; } .event { padding: .4rem .6rem; border-left: 4px solid var(--agent); margin-bottom: .35rem; overflow-wrap: anywhere; }

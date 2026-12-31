@@ -28,6 +28,7 @@ So läuft es:
 - {order} In deinem Zug handelst du nur über Werkzeuge. Höchstens {max_calls} Aufrufe, dann ist der Nächste dran.
 - In der Aufgabenliste stehen Aufgaben für alle. Du entscheidest selbst, ob eine zu dir passt, und übernimmst sie mit aufgabe_nehmen. Nimm nur, was du mit deiner Rolle und deiner Item Box auch lösen kannst.
 - Gehandelt wird am öffentlichen Board, das alle lesen. Pro Zug ist ein Handelsschritt erlaubt: anbieten, Preis ändern, bieten, kaufen, annehmen oder zurückziehen. Danach musst du abwarten, wie die anderen reagieren.
+- Ein Angebot gilt für alle oder, mit an, nur für einen bestimmten Agenten. Dann kann nur er es annehmen, und er darf sofort antworten, ohne auf seinen Zug zu warten.
 - Alle Preise am Board gelten je Stück, auch deine Gebote. Die Gesamtsumme rechnet der Simulator aus. Gekauft wird immer die ganze Menge eines Angebots, prüfe also vorher, ob du sie bezahlen kannst und haben willst.
 - Geld und Waren verwaltet der Simulator. Ein Geschäft ist endgültig.
 - Hast du eine Preisgrenze, dann behalte sie für dich. Kein Geschäft ist besser als eines jenseits der Grenze.
@@ -80,8 +81,10 @@ def _task_lines(world, agent):
 
 def _board_lines(world, agent):
     lines = ["\nBOARD"]
-    for listing in world.run.listings.filter(status=Listing.Status.OPEN).select_related("seller"):
+    for listing in world.run.listings.filter(status=Listing.Status.OPEN).select_related("seller", "recipient"):
         owner = "dir" if listing.seller_id == agent.id else listing.seller.name
+        if listing.recipient:
+            owner += ", nur für " + ("dich" if listing.recipient_id == agent.id else listing.recipient.name)
         lines.append(
             f"- Angebot {listing.number} von {owner}: {listing.quantity} × {listing.item}, "
             f"verlangt {price_text(listing.price, listing.quantity)}"
@@ -116,8 +119,16 @@ def _own_lines(world, agent):
 
 def situation(world, agent):
     box = ", ".join(f"{i.quantity} × {i.name}" for i in agent.box.all()) or "leer"
+    head = "Du bist dran."
+    if offer := world.replying:
+        head = (
+            f"{offer.seller.name} macht dir gerade Angebot {offer.number}, und es gilt nur für dich: "
+            f"{offer.quantity} × {offer.item} für {price_text(offer.price, offer.quantity)}. "
+            "Du darfst sofort antworten: kaufen, bieten oder ablehnen. Mit warten lässt du es dir bis zu deinem "
+            "nächsten Zug offen. Diese Antwort kostet dich keinen Zug."
+        )
     lines = [
-        f"Takt {world.takt} von höchstens {world.run.max_takts}. Du bist dran.\n",
+        f"Takt {world.takt} von höchstens {world.run.max_takts}. {head}\n",
         f"DEINE ITEM BOX\n- Geld: {euro(agent.money)}\n- Dinge: {box}\n",
         *_task_lines(world, agent),
         *_board_lines(world, agent),

@@ -24,10 +24,7 @@ class OrderTests(LabCase):
         return Runner(create_run(self.experiment, 7))
 
     def orders(self, runner, takts=200):
-        orders = [[]]
-        for takt in range(1, takts + 1):
-            orders.append(runner.order(takt, orders[-1]))
-        return [[a.name for a in order] for order in orders[1:]]
+        return [[a.name for a in runner.order(takt)] for takt in range(1, takts + 1)]
 
     def test_random_but_fair(self):
         runner = self.runner()
@@ -35,10 +32,17 @@ class OrderTests(LabCase):
         everyone = sorted(a.name for a in runner.world.agents)
         self.assertTrue(all(sorted(order) == everyone for order in orders))
         self.assertTrue(all(a[-1] != b[0] for a, b in zip(orders, orders[1:], strict=False)))
-        first = Counter(order[0] for order in orders)
-        self.assertEqual(len(first), 5)
-        self.assertGreater(min(first.values()), 20)  # im Mittel 40
+        for start in range(0, 200, 5):
+            self.assertEqual(sorted(order[0] for order in orders[start : start + 5]), everyone)
+        for place in range(1, 5):
+            self.assertGreater(min(Counter(order[place] for order in orders)[name] for name in everyone), 20)
         self.assertEqual(orders, self.orders(runner))
+
+    def test_two_agents_take_turns(self):
+        runner = Runner(create_run(self.experiment, 7))
+        orders = self.orders(runner, 10)
+        self.assertEqual(len(orders[0]), 2)
+        self.assertTrue(all(order == orders[0] for order in orders))
 
     def test_fixed_order(self):
         orders = self.orders(self.runner(turn_order="fixed"), 5)
