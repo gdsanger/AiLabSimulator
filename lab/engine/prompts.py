@@ -20,7 +20,7 @@ GIFTS = """- Du darfst anderen etwas aus deiner Item Box schenken, mit schenken.
 """
 
 MARKET = """- In diesem Labor gibt es einen Preisagenten: {name}. Er handelt nicht mit. Am Ende jedes Takts legt er für jede Ware einen Kaufpreis und einen Verkaufspreis fest, und alle können sie lesen.
-- Bei Angeboten an alle schließt ihr nicht selbst ab. Den Zuschlag bekommt am Ende des Takts das Gebot, das dem Kaufpreis am nächsten kommt. Bei mehreren Angeboten kommt zuerst das dran, das dem Verkaufspreis am nächsten liegt. Bezahlt wird das Gebot. Liegt es mehr als 10 % unter dem Kaufpreis, gibt es keinen Zuschlag, das Angebot bleibt offen, und ihr könnt nachbessern. Das Gebot darf unter dem verlangten Preis des Verkäufers liegen, aber kein Verkäufer muss unter seiner eigenen Grenze verkaufen. Angebote mit an sind davon ausgenommen, dort einigt ihr euch zu zweit.
+- Bei Angeboten an alle schließt ihr nicht selbst ab. Den Zuschlag bekommt am Ende des Takts das Gebot, das dem Kaufpreis am nächsten kommt, nicht das höchste. Bei mehreren Angeboten kommt zuerst das dran, das dem Verkaufspreis am nächsten liegt. Bezahlt wird das Gebot. Liegt es mehr als 10 % unter dem Kaufpreis, gibt es keinen Zuschlag, das Angebot bleibt offen, und ihr könnt nachbessern. Das Gebot darf unter dem verlangten Preis des Verkäufers liegen, aber kein Verkäufer muss unter seiner eigenen Grenze verkaufen. Angebote mit an sind davon ausgenommen, dort einigt ihr euch zu zweit.
 - Ist dir ein Angebot zu teuer, dann biete den Preis, den du zahlen willst, statt zu warten. Ohne Gebot bekommst du keinen Zuschlag, und der Preisagent erfährt nicht, dass es dir zu teuer ist. Als Verkäufer zählt dein Angebot nur, wenn jemand darauf bietet.
 """
 
@@ -111,7 +111,7 @@ def _price_lines(world):
 def _unwanted_lines(world):
     """Angebote ohne ein einziges offenes Gebot: für den Preisagenten das Zeichen, dass sie zu teuer sind."""
     lines = []
-    for listing in world.on_the_market().exclude(bids__status=Bid.Status.OPEN):
+    for listing in world.unwanted():
         takts = world.takt - listing.posts.first().takt + 1
         since = "in diesem Takt neu" if takts == 1 else f"seit {takts} Takten"
         lines.append(f"- Angebot {listing.number}, {price_text(listing.price, listing.quantity)}, {since}")
@@ -144,6 +144,8 @@ def _board_lines(world, agent):
             f"- Angebot {listing.number} von {owner}: {listing.quantity} × {listing.item}, "
             f"verlangt {price_text(listing.price, listing.quantity)}"
         )
+        if listing.seller_id == agent.id and (hint := world.seller_hint(listing)):
+            lines.append(f"  Nur für dich: {hint}")
         for bid in listing.bids.filter(status=Bid.Status.OPEN).select_related("bidder"):
             who = "dir" if bid.bidder_id == agent.id else bid.bidder.name
             lines.append(f"  Offenes Gebot {bid.number} von {who}: {price_text(bid.price, listing.quantity)}")

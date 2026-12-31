@@ -113,8 +113,32 @@ class PricerTests(LabCase):
         self.assertFalse(self.runner.market())  # kein Angebot, keine Bewertung
         self.offer("5")
         self.runner.market()
+        self.runner.market()  # niemand bietet, also bewertet er neu
+        self.assertEqual(self.runner.run.prices.count(), 2)
+        self.act("Oma", "bieten", angebot=1, stueckpreis="3")
         self.runner.market()
-        self.assertEqual(self.runner.run.prices.count(), 1)
+        self.runner.market()  # ein Gebot liegt vor und nichts ist neu
+        self.assertEqual(self.runner.run.prices.count(), 3)
+
+    def test_a_falling_price_is_no_standstill(self):
+        self.offer("5")
+        for price, active in [("4", False), ("3", True), ("3", False), ("4", False)]:
+            self.runner.converse = lambda agent, price=price: self.world_.execute(
+                agent, "preise_festlegen", {"gegenstand": CAKE, "kaufpreis": price, "verkaufspreis": "5"}
+            )
+            self.assertEqual(self.runner.market(), active, price)
+
+    def test_seller_without_a_task_is_told(self):
+        text = self.offer("5")
+        self.assertIn("Verkaufe Kuchen ist noch offen", text)
+        self.assertIn("Nur für dich: Gebote unter", prompts.situation(self.world_, self.by["Blech"]))
+        self.assertNotIn("Nur für dich: Gebote", prompts.situation(self.world_, self.by["Oma"]))
+        self.act("Oma", "bieten", angebot=1, stueckpreis="4,90")
+        self.set_prices("5")
+        self.world_.award()
+        self.assertTrue(self.runner.run.events.filter(text__contains="hat keine Verkaufsaufgabe").exists())
+        self.claim("Blech", "sell")
+        self.assertNotIn("Nur für dich: Gebote", prompts.situation(self.world_, self.by["Blech"]))
 
     def test_secrets_stay_secret(self):
         self.claim("Blech", "sell")

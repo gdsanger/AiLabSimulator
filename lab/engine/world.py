@@ -624,7 +624,8 @@ class World:
                 f"Dein Angebot {listing.number} gilt nur für {recipient.name}: {price_text(price, menge)}. "
                 "Die Antwort kommt gleich nach deinem Zug."
             )
-        return f"Dein Angebot steht als Nummer {listing.number} am Board: {price_text(price, menge)}."
+        text = f"Dein Angebot steht als Nummer {listing.number} am Board: {price_text(price, menge)}."
+        return f"{text} {self.seller_hint(listing)}".strip()
 
     def _preis_aendern(self, agent, angebot, stueckpreis, nachricht):
         self._start_trade()
@@ -736,6 +737,21 @@ class World:
     def on_the_market(self):
         return self.run.listings.filter(status=Listing.Status.OPEN, recipient=None)
 
+    def unwanted(self):
+        """Angebote an alle, auf die gerade niemand bietet."""
+        return self.on_the_market().exclude(bids__status=Bid.Status.OPEN)
+
+    def seller_hint(self, listing):
+        """Ohne Verkaufsaufgabe kennt das Labor keine Grenze. Das soll der Verkäufer wissen."""
+        if not self._by_award(listing) or self._limit(listing) is not None:
+            return ""
+        task = self.run.tasks.filter(status=RunTask.Status.OPEN, kind=RunTask.Kind.SELL)
+        fitting = next((t for t in task if same(t.item, listing.item)), None)
+        hint = (
+            "Gebote unter deinem verlangten Preis bekommen keinen Zuschlag, denn du hast dafür keine Verkaufsaufgabe."
+        )
+        return hint + (f" {fitting} ist noch offen, du kannst sie übernehmen." if fitting else "")
+
     def prices(self):
         """Der jeweils letzte festgelegte Preis je Ware."""
         return {p.item.casefold(): p for p in self.run.prices.all()}
@@ -753,14 +769,15 @@ class World:
         self._post(agent, action, message=begruendung)
         return "Die Preise gelten." + (f" Es fehlen noch: {', '.join(self.pricing)}." if self.pricing else "")
 
-    def _floor(self, listing):
-        """Darunter gibt es keinen Zuschlag: die geheime Grenze des Verkäufers, ohne Grenze der verlangte Preis.
-
-        Die Grenze gilt auch, wenn die Verkaufsaufgabe schon erledigt ist und er weiter verkauft.
-        """
+    def _limit(self, listing):
+        """Die Grenze des Verkäufers. Sie gilt auch, wenn die Aufgabe erledigt ist und er weiter verkauft."""
         own = self.run.tasks.filter(assignee=listing.seller, kind=RunTask.Kind.SELL, limit__isnull=False)
         limits = {t.status == RunTask.Status.CLAIMED: t.limit for t in own if same(t.item, listing.item)}
-        limit = limits.get(True, limits.get(False))
+        return limits.get(True, limits.get(False))
+
+    def _floor(self, listing):
+        """Darunter gibt es keinen Zuschlag: die geheime Grenze des Verkäufers, ohne Grenze der verlangte Preis."""
+        limit = self._limit(listing)
         return listing.price if limit is None else min(listing.price, limit * listing.quantity)
 
     def award(self):
@@ -781,9 +798,19 @@ class World:
                 continue
             target, floor = prices[listing.item.casefold()].buy_price, self._floor(listing)
             near = [b for b in bids if b.price >= target * listing.quantity * (1 - MAX_BELOW)]
-            valid = [b for b in near if b.price >= floor and b.bidder.money >= b.price]
+            enough = [b for b in near if b.price >= floor]
+            valid = [b for b in enough if b.bidder.money >= b.price]
             if not valid:
-                reason = "kein Gebot kommt infrage" if near else "alle Gebote liegen mehr als 10 % unter dem Kaufpreis"
+                if not near:
+                    reason = "alle Gebote liegen mehr als 10 % unter dem Kaufpreis"
+                elif enough:
+                    reason = "den Bietern fehlt das Geld"
+                elif self._limit(listing) is None:
+                    reason = (
+                        "alle Gebote liegen unter dem verlangten Preis, und der Verkäufer hat keine Verkaufsaufgabe"
+                    )
+                else:
+                    reason = "alle Gebote liegen unter der Grenze des Verkäufers"
                 self.log(Kind.SYSTEM, f"kein Zuschlag für Angebot {listing.number}, {reason}")
                 continue
             best = min(valid, key=lambda b: distance(b.price, listing.quantity, target))
