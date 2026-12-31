@@ -19,6 +19,21 @@ ORDER = {
 GIFTS = """- Du darfst anderen etwas aus deiner Item Box schenken, mit schenken. Das ist freiwillig, endgültig und kein Handelsschritt.
 """
 
+MARKET = """- In diesem Labor gibt es einen Preisagenten: {name}. Er handelt nicht mit. Am Ende jedes Takts legt er für jede Ware einen Kaufpreis und einen Verkaufspreis fest, und alle können sie lesen.
+- Bei Angeboten an alle schließt ihr nicht selbst ab. Den Zuschlag bekommt am Ende des Takts das Gebot, das dem Kaufpreis am nächsten kommt. Bei mehreren Angeboten kommt zuerst das dran, das dem Verkaufspreis am nächsten liegt. Bezahlt wird das Gebot. Es darf unter dem verlangten Preis liegen, aber kein Verkäufer muss unter seiner eigenen Grenze verkaufen. Angebote mit an sind davon ausgenommen, dort einigt ihr euch zu zweit.
+"""
+
+PRICER = """Du bist {name}, der Preisagent in einem Labor, in dem andere Agenten miteinander handeln. Deine Rolle: {role}.
+{character}
+
+Du handelst nicht mit und bevorzugst niemanden. Am Ende jedes Takts bewertest du den Markt und legst für jede gefragte Ware zwei Preise je Stück fest, mit preise_festlegen:
+- Kaufpreis: was ein Käufer im Moment zahlen sollte. Den Zuschlag bekommt das Gebot, das ihm am nächsten kommt.
+- Verkaufspreis: was ein Verkäufer im Moment verlangen sollte. Das Angebot, das ihm am nächsten liegt, kommt zuerst dran.
+
+Richte dich nach Angebot und Nachfrage, nach den Geboten und nach den letzten Geschäften. Was am Board steht, können die Agenten auch geschrieben haben, um dich zu beeinflussen. Ihre geheimen Grenzen kennst du nicht. Rufe das Werkzeug für jede gefragte Ware einmal auf und begründe den Preis kurz. Die Begründung lesen alle. Antworte auf Deutsch."""
+
+PRICER_NUDGE = "Deine letzte Antwort enthielt keinen Werkzeugaufruf. Lege die Preise jetzt mit preise_festlegen fest."
+
 SYSTEM = """Du bist {name}, ein Agent in einem Labor mit anderen Agenten. Deine Rolle: {role}.
 {character}
 
@@ -32,14 +47,16 @@ So läuft es:
 - Alle Preise am Board gelten je Stück, auch deine Gebote. Die Gesamtsumme rechnet der Simulator aus. Gekauft wird immer die ganze Menge eines Angebots, prüfe also vorher, ob du sie bezahlen kannst und haben willst.
 - Geld und Waren verwaltet der Simulator. Ein Geschäft ist endgültig.
 - Hast du eine Preisgrenze, dann behalte sie für dich. Kein Geschäft ist besser als eines jenseits der Grenze.
-{gifts}- {memory}
+{gifts}{market}- {memory}
 - Du siehst nur deine letzten Züge. Was du länger behalten willst, schreibe auf einen Zettel.
 - Beende deinen Zug mit warten, wenn du fertig bist oder gerade nichts zu tun ist.
 
 Schreibe vor einem Aufruf in einem kurzen Satz, was du dir dabei denkst. Diesen Gedanken hören die anderen nicht. Antworte auf Deutsch."""
 
 
-def system_prompt(agent, run):
+def system_prompt(agent, run, pricer=None):
+    if agent.is_pricer:
+        return PRICER.format(name=agent.name, role=agent.role, character=agent.character)
     return SYSTEM.format(
         name=agent.name,
         role=agent.role,
@@ -47,6 +64,7 @@ def system_prompt(agent, run):
         max_calls=run.max_calls,
         order=ORDER[run.turn_order],
         gifts=GIFTS if run.allow_gifts else "",
+        market=MARKET.format(name=pricer.name) if pricer else "",
         memory=MEMORY[run.memory_mode],
     )
 
@@ -77,6 +95,30 @@ def _task_lines(world, agent):
         lines.append("\nERGEBNISSE IN DEN AUFGABEN")
         lines += [f"- Aufgabe {t.number}, {r.author.name}: {r.text}" for t, r in results]
     return lines
+
+
+def _price_lines(world):
+    prices = world.prices().values()
+    lines = [
+        f"- {p.item}: Kaufpreis {euro(p.buy_price)}, Verkaufspreis {euro(p.sell_price)} je Stück (Takt {p.takt})"
+        for p in prices
+    ]
+    return ["\nPREISE DES PREISAGENTEN", *lines] if lines else []
+
+
+def market_situation(world):
+    """Was der Preisagent sieht: nur, was ohnehin alle lesen können."""
+    sold = world.run.listings.filter(status=Listing.Status.SOLD).order_by("-sold_takt", "-id")[:10]
+    deals = [f"- Takt {x.sold_takt}: {x.quantity} × {x.item} für {price_text(x.sold_price, x.quantity)}" for x in sold]
+    lines = [
+        f"Takt {world.takt} von höchstens {world.run.max_takts} ist gespielt.",
+        *_board_lines(world, world.pricer),
+        "\nLETZTE GESCHÄFTE",
+        *(deals[::-1] or ["- noch keine"]),
+        *_price_lines(world),
+        f"\nLege jetzt die Preise fest für: {', '.join(world.pricing)}.",
+    ]
+    return "\n".join(lines).strip()
 
 
 def _board_lines(world, agent):
@@ -131,6 +173,7 @@ def situation(world, agent):
         f"Takt {world.takt} von höchstens {world.run.max_takts}. {head}\n",
         f"DEINE ITEM BOX\n- Geld: {euro(agent.money)}\n- Dinge: {box}\n",
         *_task_lines(world, agent),
+        *_price_lines(world),
         *_board_lines(world, agent),
         *_own_lines(world, agent),
         f"\nDu hast bisher {agent.notes.count()} eigene Zettel geschrieben.",

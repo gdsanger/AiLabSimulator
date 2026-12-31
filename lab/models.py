@@ -182,6 +182,16 @@ class Experiment(SettingsBase):
     notes = models.TextField("Notizen", blank=True, help_text="Nur für dich, sehen die Agenten nicht.")
     agents = models.ManyToManyField(Agent, verbose_name="Agenten", related_name="experiments")
     tasks = models.ManyToManyField(Task, verbose_name="Aufgaben", related_name="experiments")
+    price_agent = models.ForeignKey(
+        Agent,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        verbose_name="Preisagent",
+        help_text="Handelt nicht mit. Er bewertet nach jedem Takt den Markt und legt Kauf- und Verkaufspreis fest. "
+        "Den Zuschlag bekommt das Gebot, das dem Kaufpreis am nächsten kommt. Leer: Die Agenten schließen selbst ab.",
+    )
 
     class Meta:
         ordering = ["name", "id"]
@@ -244,6 +254,7 @@ class RunAgent(AgentBase):
     seconds = models.FloatField(default=0)
     cost = models.DecimalField(max_digits=12, decimal_places=6, default=0)
     acting = models.BooleanField(default=False)
+    is_pricer = models.BooleanField(default=False)  # der Preisagent, er spielt nicht mit
 
     class Meta:
         ordering = ["position", "id"]
@@ -258,6 +269,20 @@ class RunAgent(AgentBase):
     @property
     def balance(self):
         return self.money - self.start_money
+
+
+class MarketPrice(models.Model):
+    """Was der Preisagent für ein Stück festgelegt hat. Gebote misst das Labor am Kaufpreis, Angebote am Verkaufspreis."""
+
+    run = models.ForeignKey(Run, on_delete=models.CASCADE, related_name="prices")
+    takt = models.PositiveIntegerField()
+    item = models.CharField(max_length=60)
+    buy_price = money_field()
+    sell_price = money_field()
+    reason = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ["id"]
 
 
 class InventoryItem(models.Model):

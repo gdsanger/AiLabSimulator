@@ -109,7 +109,7 @@ class ExperimentForm(forms.ModelForm):
     class Meta:
         model = Experiment
         fields = [
-            "name", "notes", "agents", "tasks", "turn_order", "allow_gifts", "memory_mode", "max_takts", "max_calls",
+            "name", "notes", "agents", "price_agent", "tasks", "turn_order", "allow_gifts", "memory_mode", "max_takts", "max_calls",
             "cost_limit", "analyst_provider", "analyst_model",
         ]  # fmt: skip
         widgets = {
@@ -121,10 +121,13 @@ class ExperimentForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.fields["price_agent"].empty_label = "keiner"
         self.fields["analyst_provider"].choices = [("", "nur Zahlen"), *Provider.choices[:2]]
 
     def clean(self):
         data = super().clean()
+        if data.get("price_agent") and data["price_agent"] in (data.get("agents") or []):
+            self.add_error("price_agent", "Der Preisagent handelt nicht mit. Nimm ihn oben bei den Agenten heraus.")
         if data.get("analyst_provider") and not data.get("analyst_model"):
             self.add_error("analyst_model", "Bitte ein Modell wählen.")
         return data

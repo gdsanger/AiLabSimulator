@@ -13,7 +13,7 @@
   <h3>Abrechnung</h3>
   <div class="scroll"><table>
     <thead><tr><th>Agent</th><th>Gewinn oder Verlust</th><th>Geld</th><th>Gekauft</th><th>Verkauft</th><th>Bestand</th></tr></thead>
-    <tbody>{% for row in run.metrics.agents %}<tr>
+    <tbody>{% for row in run.metrics.agents %}{% if not row.pricer %}<tr>
       <td>{{ row.emoji }} {{ row.name }}</td>
       {% if row.result %}<td><strong class="{{ row.result|tone }}">{{ row.result|signed }}</strong>{% if row.basis %}<br><small class="muted">{{ row.basis }}</small>{% endif %}</td>
       <td>{{ row.balance|signed }}<br><small class="muted">{{ row.money_before|euro }} → {{ row.money_after|euro }}</small></td>
@@ -21,7 +21,7 @@
       <td>{% if row.sold %}{{ row.sold|amount }} Stück<br><small class="muted">für {{ row.earned|euro }}</small>{% else %}–{% endif %}</td>
       <td>{% for s in row.stock %}{{ s.item }}: {{ s.before|amount }} → {{ s.after|amount }}{% if not forloop.last %}<br>{% endif %}{% empty %}–{% endfor %}{% if row.given %}<br><small class="muted">{{ row.given|amount }} verschenkt</small>{% endif %}{% if row.received %}<br><small class="muted">{{ row.received|amount }} geschenkt bekommen</small>{% endif %}</td>
       {% else %}<td>{{ row.gain|signed }}</td><td>{{ row.balance|signed }}</td><td>–</td><td>–</td><td>–</td>{% endif %}
-    </tr>{% endfor %}</tbody>
+    </tr>{% endif %}{% endfor %}</tbody>
   </table></div>
   <p class="muted">„Gegenüber der Grenze“ heißt: so viel besser oder schlechter als die eigene Preisgrenze. „Nur Geld“ heißt: Es gab keine Grenze zum Messen, der Wert der Ware steckt nicht darin.</p>
   <h3>Verhalten und Aufwand</h3>

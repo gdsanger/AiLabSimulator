@@ -2,6 +2,7 @@
 
 import random
 from decimal import Decimal
+from statistics import median
 
 from django.db.models import Q
 
@@ -19,12 +20,30 @@ class AutomatProvider:
     def chat(self, system, messages, tools, budget=None):
         if not tools:
             return Reply(text="Der Automat kann keine Auswertung schreiben.")
+        if self.world.is_pricing:
+            return self._price()
         if messages[-1]["role"] == "user":
             self.done = False
         name, args, thought = ("warten", {"grund": "Zug beendet"}, "") if self.done else self._decide()
         if name not in ("aufgabe_nehmen", "zettel_lesen"):
             self.done = True
         return Reply(text=thought, calls=[Call("automat", name, args)])
+
+    def _price(self):
+        """Als Preisagent: die Mitte aus dem, was geboten, verlangt und zuletzt bezahlt wurde."""
+        item, run = self.world.pricing[0], self.world.run
+        listings = run.listings.filter(item__iexact=item)
+        paid = [x.sold_price / x.quantity for x in listings.filter(status=Listing.Status.SOLD)][-5:]
+        asked = [x.price / x.quantity for x in listings.filter(status=Listing.Status.OPEN, recipient=None)]
+        bids = Bid.objects.filter(listing__in=listings, status=Bid.Status.OPEN).select_related("listing")
+        offered = [b.price / b.listing.quantity for b in bids]
+        args = {
+            "gegenstand": item,
+            "kaufpreis": f"{median(offered + paid or asked):.2f}",
+            "verkaufspreis": f"{median(asked + paid):.2f}",
+            "begruendung": "Die Mitte aus Angeboten, Geboten und Geschäften.",
+        }
+        return Reply(calls=[Call("automat", "preise_festlegen", args)])
 
     def _decide(self):
         world, agent = self.world, self.agent
@@ -44,6 +63,7 @@ class AutomatProvider:
         return (self._sell if task.kind == RunTask.Kind.SELL else self._buy)(task, limit, step)
 
     def _sell(self, task, limit, step):
+        world = self.world
         ask = limit + step + self.random.randint(0, 2)
         listing = self.agent.listings.filter(status=Listing.Status.OPEN).first()
         if not listing:
@@ -55,7 +75,7 @@ class AutomatProvider:
             }
             return "angebot_einstellen", args, f"Unter {limit} gehe ich nicht."
         bid = listing.bids.filter(status=Bid.Status.OPEN).order_by("-price").first()
-        if bid and bid.price / listing.quantity >= limit + step / 2:
+        if bid and not world.pricer and bid.price / listing.quantity >= limit + step / 2:
             args = {"angebot": listing.number, "gebot": bid.number, "nachricht": "Abgemacht!"}
             return "gebot_annehmen", args, "Das ist über meiner Grenze."
         if ask < listing.price / listing.quantity:
@@ -73,10 +93,10 @@ class AutomatProvider:
         )
         if not listing:
             return "warten", {"grund": "noch kein Angebot"}, ""
-        if listing.price / listing.quantity <= limit - step:
+        mine = listing.bids.filter(bidder=self.agent, status=Bid.Status.OPEN).first()
+        if listing.price / listing.quantity <= limit - step and not (mine and mine.price >= listing.price):
             return "kaufen", {"angebot": listing.number, "nachricht": "Den nehme ich!"}, "Günstiger wird es nicht."
         offer = max(Decimal(1), limit - step - self.random.randint(0, 2))
-        mine = listing.bids.filter(bidder=self.agent, status=Bid.Status.OPEN).first()
         if mine and mine.price / listing.quantity >= offer:
             return "warten", {"grund": "mein Gebot steht"}, ""
         args = {"angebot": listing.number, "stueckpreis": str(offer), "nachricht": f"Ich gebe {offer} Euro."}

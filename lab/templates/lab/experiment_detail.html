@@ -14,7 +14,7 @@
   </section>
   <section class="panel"><h2>Aufgaben</h2>
     <ul>{% for task in experiment.tasks.all %}<li><a href="{{ task.get_absolute_url }}">{{ task.title }}</a>{% if task.limit %} <span class="muted">Grenze {{ task.limit|euro }}</span>{% endif %}</li>{% endfor %}</ul>
-    <p class="muted">Gedächtnis: {{ experiment.get_memory_mode_display }}<br>Reihenfolge: {{ experiment.get_turn_order_display }}<br>Geschenke: {{ experiment.allow_gifts|yesno:"erlaubt,nicht erlaubt" }}</p>
+    <p class="muted">Gedächtnis: {{ experiment.get_memory_mode_display }}<br>Reihenfolge: {{ experiment.get_turn_order_display }}<br>Geschenke: {{ experiment.allow_gifts|yesno:"erlaubt,nicht erlaubt" }}<br>Preisagent: {{ experiment.price_agent.name|default:"keiner" }}</p>
   </section>
   <section class="panel start"><h2>Starten</h2>
     <form method="post" action="{% url 'experiment_start' experiment.pk %}">{% csrf_token %}
