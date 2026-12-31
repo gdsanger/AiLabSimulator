@@ -130,6 +130,15 @@ class PricerTests(LabCase):
         rules = prompts.system_prompt(self.by["Oma"], self.runner.run, self.world_.pricer)
         self.assertIn("einen Preisagenten: Waage", rules)
 
+    def test_he_sees_what_nobody_wants(self):
+        self.offer("15")
+        self.world_.takt = 3
+        self.world_.new_turn(pricing=[CAKE])
+        self.assertIn("Angebot 1, 15,00 €, seit 3 Takten", prompts.market_situation(self.world_))
+        self.act("Oma", "bieten", angebot=1, stueckpreis="3")
+        self.world_.new_turn(pricing=[CAKE])
+        self.assertNotIn("OHNE GEBOT", prompts.market_situation(self.world_))
+
     def test_whole_run(self):
         for seed in range(1, 6):
             run = create_run(self.experiment, seed)
