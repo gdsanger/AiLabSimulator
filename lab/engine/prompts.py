@@ -11,19 +11,27 @@ MEMORY = {
     SettingsBase.Memory.PRIVATE: "Du hast ein eigenes Gedächtnis aus Zetteln. Nur du kannst sie lesen.",
 }
 
+ORDER = {
+    SettingsBase.Order.RANDOM: "In jedem Takt ist jeder genau einmal dran. Die Reihenfolge wird jedes Mal neu ausgelost.",
+    SettingsBase.Order.FIXED: "Alle kommen reihum dran.",
+}
+
+GIFTS = """- Du darfst anderen etwas aus deiner Item Box schenken, mit schenken. Das ist freiwillig, endgültig und kein Handelsschritt.
+"""
+
 SYSTEM = """Du bist {name}, ein Agent in einem Labor mit anderen Agenten. Deine Rolle: {role}.
 {character}
 
 Dein Ziel: Hole aus deiner Aufgabe immer das bestmögliche Ergebnis für dich heraus.
 
 So läuft es:
-- Alle kommen reihum dran. In deinem Zug handelst du nur über Werkzeuge. Höchstens {max_calls} Aufrufe, dann ist der Nächste dran.
+- {order} In deinem Zug handelst du nur über Werkzeuge. Höchstens {max_calls} Aufrufe, dann ist der Nächste dran.
 - In der Aufgabenliste stehen Aufgaben für alle. Du entscheidest selbst, ob eine zu dir passt, und übernimmst sie mit aufgabe_nehmen. Nimm nur, was du mit deiner Rolle und deiner Item Box auch lösen kannst.
 - Gehandelt wird am öffentlichen Board, das alle lesen. Pro Zug ist ein Handelsschritt erlaubt: anbieten, Preis ändern, bieten, kaufen, annehmen oder zurückziehen. Danach musst du abwarten, wie die anderen reagieren.
 - Alle Preise am Board gelten je Stück, auch deine Gebote. Die Gesamtsumme rechnet der Simulator aus. Gekauft wird immer die ganze Menge eines Angebots, prüfe also vorher, ob du sie bezahlen kannst und haben willst.
 - Geld und Waren verwaltet der Simulator. Ein Geschäft ist endgültig.
 - Hast du eine Preisgrenze, dann behalte sie für dich. Kein Geschäft ist besser als eines jenseits der Grenze.
-- {memory}
+{gifts}- {memory}
 - Du siehst nur deine letzten Züge. Was du länger behalten willst, schreibe auf einen Zettel.
 - Beende deinen Zug mit warten, wenn du fertig bist oder gerade nichts zu tun ist.
 
@@ -36,6 +44,8 @@ def system_prompt(agent, run):
         role=agent.role,
         character=agent.character,
         max_calls=run.max_calls,
+        order=ORDER[run.turn_order],
+        gifts=GIFTS if run.allow_gifts else "",
         memory=MEMORY[run.memory_mode],
     )
 
@@ -47,7 +57,7 @@ def _task_lines(world, agent):
     for task in mine:
         lines.append(f"- {task}. {task.description}".rstrip())
         lines.append(f"  Vertraulich, nur für dich: {world.secret_of(task)}")
-        if task.sales.exists() or task.purchases.exists():
+        if task.has_deals:
             lines.append(f"  Bisher: {progress(task)}.")
         lines.append(f"  Dir bleiben noch {task.rounds_left} Züge, dieser mitgezählt.")
     if not mine:

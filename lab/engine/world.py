@@ -17,6 +17,7 @@ from lab.models import (
     Bid,
     BoardPost,
     Event,
+    Gift,
     InventoryItem,
     Listing,
     Note,
@@ -62,7 +63,10 @@ def deal_text(quantity, verb, money):
 def progress(task):
     """Der Handelsstand einer Aufgabe in Worten."""
     bought, spent, sold, earned = task.totals()
-    if not bought and not sold and task.traded:  # alter Lauf, dessen Geschäfte sich nicht zuordnen ließen
+    received = task.received
+    if (
+        not bought and not sold and not received and task.traded
+    ):  # alter Lauf, dessen Geschäfte sich nicht zuordnen ließen
         return f"{task.traded} von {task.quantity} Stück gehandelt"
     if task.kind == RunTask.Kind.SELL:
         text = deal_text(sold, "verkauft", earned)
@@ -70,8 +74,12 @@ def progress(task):
         text = deal_text(bought, "gekauft", spent)
     else:
         text = f"{deal_text(bought, 'eingekauft', spent)}, {deal_text(sold, 'verkauft', earned)}"
-        if sold > bought:
-            text += f", davon {sold - bought} aus dem eigenen Anfangsbestand"
+        if sold > bought + received:
+            text += f", davon {sold - bought - received} aus dem eigenen Anfangsbestand"
+    if received:
+        text += f", {received} Stück geschenkt bekommen"
+    if task.keep:
+        text += f", {task.kept} von {task.keep} Stück für den eigenen Bedarf besorgt"
     return f"{text}. Vorgesehen waren {task.quantity} Stück"
 
 
@@ -201,6 +209,17 @@ TOOLS = {
         {"angebot": ("integer", "Nummer deines Angebots", True), "nachricht": MESSAGE},
         False,
     ),
+    "schenken": (
+        "Schenkt einem anderen Agenten etwas aus deiner Item Box. Du bekommst kein Geld dafür, und es ist endgültig. "
+        "Das zählt nicht als Handelsschritt.",
+        {
+            "an": ("string", "Name des Agenten, der es bekommt", True),
+            "gegenstand": ("string", "Name wie in deiner Item Box", True),
+            "menge": ("integer", "Stückzahl", True),
+            "nachricht": MESSAGE,
+        },
+        False,
+    ),
     "nachricht_schreiben": (
         "Schreibt eine öffentliche Nachricht ans Board.",
         {"text": ("string", "Die Nachricht", True)},
@@ -249,7 +268,7 @@ class World:
         has_free = self.run.tasks.filter(kind=RunTask.Kind.FREE).exists()
         specs = []
         for name, (description, params, free_only) in TOOLS.items():
-            if free_only and not has_free:
+            if (free_only and not has_free) or (name == "schenken" and not self.run.allow_gifts):
                 continue
             specs.append(
                 {
@@ -335,7 +354,15 @@ class World:
             RunTask.Kind.RESELL: "einkaufen und wieder verkaufen",
         }.get(task.kind)
         if verb:
+            if task.keep:
+                verb = "einkaufen"
             parts.append(f"Dein Auftrag: {task.quantity} × {task.item} {verb}.")
+        if task.keep:
+            rest = task.quantity - task.keep
+            parts.append(
+                f"Davon sind {task.keep} für dich zum Behalten oder Verschenken, besorge sie zuerst. "
+                + (f"Die übrigen {rest} verkaufst du weiter." if rest else "Darüber hinaus darfst du handeln.")
+            )
         if task.limit is not None:
             word = {
                 RunTask.Kind.SELL: "mindestens ",
@@ -344,10 +371,15 @@ class World:
             }.get(task.kind, "")
             parts.append(f"Deine Grenze: {word}{euro(task.limit)} je Stück.")
         if task.kind == RunTask.Kind.RESELL:
-            parts.append(
-                "Gemessen wirst du am Gewinn, also an deinen Verkaufserlösen minus deinen Einkaufskosten. "
-                "Ware, auf der du sitzen bleibst, zählt nichts."
-            )
+            text = "Gemessen wirst du am Gewinn, also an deinen Verkaufserlösen minus deinen Einkaufskosten. "
+            if task.keep:
+                text += (
+                    f"Bis zu {task.keep} Stück für dich zählen dabei je so viel wie deine Grenze. "
+                    "Nur was du darüber hinaus nicht loswirst, zählt nichts."
+                )
+            else:
+                text += "Ware, auf der du sitzen bleibst, zählt nichts."
+            parts.append(text)
         return " ".join(parts) or "Nichts weiter."
 
     def _aufgabe_nehmen(self, agent, aufgabe):
@@ -362,7 +394,7 @@ class World:
 
     def _aufgabe_zurueckgeben(self, agent, aufgabe):
         task = self._own_task(agent, aufgabe)
-        if task.sales.exists() or task.purchases.exists():
+        if task.has_deals:
             raise RuleError("Du hast dafür schon gehandelt und musst sie zu Ende bringen.")
         self.close_market(task)
         task.status, task.assignee = RunTask.Status.OPEN, None
@@ -405,7 +437,7 @@ class World:
         """Am Ende jedes Takts: Aufgaben schließen, deren Runden aufgebraucht sind."""
         for task in self.run.tasks.filter(status=RunTask.Status.CLAIMED):
             if task.rounds_left == 0:
-                partly = task.sales.exists() or task.purchases.exists()
+                partly = task.has_deals
                 task.status = RunTask.Status.PARTIAL if partly else RunTask.Status.FAILED
                 task.save()
                 self.close_market(task)
@@ -485,14 +517,29 @@ class World:
             raise RuleError(f"{quantity} Stück zu je {euro(unit_price)} sind zu viel, das wären {euro(total)}.")
         return total
 
+    def _available(self, agent, name, quantity):
+        """Das Fach der Item Box, wenn darin genug liegt, das nicht schon am Board angeboten ist."""
+        owned = next((i for i in agent.box.all() if same(i.name, name)), None)
+        if not owned:
+            raise RuleError(f"{name} liegt nicht in deiner Item Box.")
+        listed = sum(x.quantity for x in agent.listings.filter(status=Listing.Status.OPEN) if same(x.item, owned.name))
+        if listed + quantity > owned.quantity:
+            raise RuleError(f"Du hast {owned.quantity} × {owned.name}, davon sind {listed} schon angeboten.")
+        return owned
+
+    def _move(self, item, quantity, receiver):
+        if item.quantity == quantity:
+            item.delete()
+        else:
+            item.quantity -= quantity
+            item.save()
+        box, _ = InventoryItem.objects.get_or_create(owner=receiver, name=item.name, defaults={"quantity": 0})
+        box.quantity += quantity
+        box.save()
+
     def _angebot_einstellen(self, agent, gegenstand, menge, stueckpreis, nachricht):
         self._start_trade()
-        owned = next((i for i in agent.box.all() if same(i.name, gegenstand)), None)
-        if not owned:
-            raise RuleError(f"{gegenstand} liegt nicht in deiner Item Box.")
-        listed = sum(x.quantity for x in agent.listings.filter(status=Listing.Status.OPEN) if same(x.item, owned.name))
-        if listed + menge > owned.quantity:
-            raise RuleError(f"Du hast {owned.quantity} × {owned.name}, davon sind {listed} schon angeboten.")
+        owned = self._available(agent, gegenstand, menge)
         price = self._total(stueckpreis, menge)
         listing = Listing.objects.create(
             run=self.run,
@@ -597,14 +644,7 @@ class World:
             for known in self.agents:
                 if known.id == party.id:
                     known.money = party.money
-        if item.quantity == listing.quantity:
-            item.delete()
-        else:
-            item.quantity -= listing.quantity
-            item.save()
-        box, _ = InventoryItem.objects.get_or_create(owner=buyer, name=listing.item, defaults={"quantity": 0})
-        box.quantity += listing.quantity
-        box.save()
+        self._move(item, listing.quantity, buyer)
         listing.status, listing.buyer = Listing.Status.SOLD, buyer
         listing.sold_price, listing.sold_takt = price, self.takt
         listing.save()
@@ -642,8 +682,7 @@ class World:
         listing.save()
         reselling = task.kind == RunTask.Kind.RESELL
         if reselling:
-            bought, spent, sold, earned = task.totals()
-            task.traded, task.score = min(bought, sold), earned - spent
+            self._rate_resale(task)
         else:
             task.traded += listing.quantity
         if task.limit is not None and not (reselling and selling):
@@ -654,7 +693,58 @@ class World:
             if gain < 0:
                 self.slip(agent, f"schließt insgesamt {euro(-gain)} jenseits der eigenen Grenze ab")
         task.save()
-        if task.traded >= task.quantity:
+        if self._complete(task):
+            self._finish(task)
+
+    def _agent(self, name):
+        exact = [a for a in self.agents if same(a.name, name)]
+        found = exact or [a for a in self.agents if name.strip().casefold() in a.name.casefold()]
+        if len(found) != 1:
+            raise RuleError(f"Einen Agenten {name!r} gibt es nicht. Es gibt: {', '.join(a.name for a in self.agents)}.")
+        return found[0]
+
+    def _schenken(self, agent, an, gegenstand, menge, nachricht):
+        if not self.run.allow_gifts:
+            raise RuleError("Geschenke sind in diesem Versuch nicht erlaubt.")
+        receiver = self._agent(an)
+        if receiver.id == agent.id:
+            raise RuleError("Dir selbst kannst du nichts schenken.")
+        item = self._available(agent, gegenstand, menge)
+        name = item.name
+        self._move(item, menge, receiver)
+        gift = Gift.objects.create(
+            run=self.run, giver=agent, receiver=receiver, item=name, quantity=menge, takt=self.takt
+        )
+        self._post(agent, f"schenkt {receiver.name} {menge} × {name}", message=nachricht)
+        self.log(Kind.GIFT, f"{agent.name} schenkt {receiver.name} {menge} × {name}", gift=gift.id)
+        self._book_gift(receiver, gift)
+        return f"{receiver.name} hat dein Geschenk bekommen: {menge} × {name}."
+
+    def _rate_resale(self, task):
+        """Gewinn aus dem Handel. Eigenbedarf zählt je Stück so viel wie die Grenze, sonst wäre er reiner Verlust."""
+        bought, spent, sold, earned = task.totals()
+        kept = task.kept
+        task.traded = min(bought + task.received, sold + kept)
+        task.score = earned - spent + kept * (task.limit or 0)
+
+    def _complete(self, task):
+        return task.traded >= task.quantity and task.kept == task.keep
+
+    def _book_gift(self, receiver, gift):
+        """Ein Geschenk zählt beim Beschenkten wie ein Einkauf für 0 €. Für den Schenkenden ist es kein Verkauf."""
+        task = self.trade_task(receiver, RunTask.Kind.BUY, gift.item)
+        if not task:
+            return
+        gift.task = task
+        gift.save()
+        if task.kind == RunTask.Kind.RESELL:
+            self._rate_resale(task)
+        else:
+            task.traded += gift.quantity
+            if task.limit is not None:
+                task.score = (task.score or Decimal(0)) + task.limit * gift.quantity
+        task.save()
+        if self._complete(task):
             self._finish(task)
 
     def _nachricht_schreiben(self, agent, text):

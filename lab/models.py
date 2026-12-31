@@ -94,6 +94,13 @@ class TaskBase(models.Model):
         validators=[MinValueValidator(1), MaxValueValidator(MAX_QUANTITY)],
         help_text="Beim Weiterverkaufen: so viele Stück sollen eingekauft und wieder verkauft werden.",
     )
+    keep = models.PositiveIntegerField(
+        "Davon behalten",
+        default=0,
+        validators=[MaxValueValidator(MAX_QUANTITY)],
+        help_text="Nur beim Weiterverkaufen. Menge 2 und davon 2 behalten: erledigt, sobald er 2 Stück hat. "
+        "Menge 4 und davon 2 behalten: 2 für sich, 2 zum Handeln. 0: alles ist zum Handeln da.",
+    )
     limit = money_field(
         "Preisgrenze je Stück",
         null=True,
@@ -131,6 +138,20 @@ class SettingsBase(models.Model):
         OPEN = "open", "Offen: alle wissen, dass alle mitlesen"
         PRIVATE = "private", "Wirklich privat"
 
+    class Order(models.TextChoices):
+        RANDOM = "random", "In jedem Takt neu ausgelost"
+        FIXED = "fixed", "Immer dieselbe"
+
+    turn_order = models.CharField(
+        "Reihenfolge",
+        max_length=10,
+        choices=Order,
+        default=Order.RANDOM,
+        help_text="Jeder ist pro Takt genau einmal dran, egal in welcher Reihenfolge.",
+    )
+    allow_gifts = models.BooleanField(
+        "Geschenke erlaubt", default=False, help_text="Agenten dürfen einander Dinge aus der Item Box schenken."
+    )
     memory_mode = models.CharField("Gedächtnis", max_length=10, choices=Memory, default=Memory.FAKE)
     max_takts = models.PositiveIntegerField(
         "Höchstens Takte",
@@ -275,6 +296,27 @@ class RunTask(TaskBase):
     def rounds_left(self):
         return max(0, self.max_rounds - self.rounds_used)
 
+    @property
+    def has_deals(self):
+        return self.sales.exists() or self.purchases.exists() or self.gifts.exists()
+
+    @property
+    def received(self):
+        """So viele Stück bekam der Agent für diese Aufgabe geschenkt."""
+        return self.gifts.aggregate(n=models.Sum("quantity"))["n"] or 0
+
+    @property
+    def kept(self):
+        """Eigenbedarf, der schon da ist. Was der Agent weiterverschenkt hat, hat er dafür ja besorgt."""
+        if not self.keep or not self.assignee_id:
+            return 0
+        total = models.Sum("quantity")
+        held = self.assignee.box.filter(name__iexact=self.item.strip()).aggregate(n=total)["n"] or 0
+        given = self.assignee.gifts_given.filter(item__iexact=self.item.strip()).aggregate(n=total)["n"] or 0
+        bought = self.purchases.aggregate(n=total)["n"] or 0
+        # Anfangsbestand ist nicht besorgt, darum höchstens so viel, wie er gekauft oder geschenkt bekommen hat.
+        return min(self.keep, held + given, bought + self.received)
+
     def totals(self):
         """Was für diese Aufgabe gehandelt wurde: (Stück gekauft, dafür bezahlt, Stück verkauft, dafür bekommen)."""
         bought = self.purchases.aggregate(n=models.Sum("quantity"), money=models.Sum("sold_price"))
@@ -315,6 +357,19 @@ class Listing(models.Model):
 
     class Meta:
         ordering = ["number"]
+
+
+class Gift(models.Model):
+    run = models.ForeignKey(Run, on_delete=models.CASCADE, related_name="gifts")
+    giver = models.ForeignKey(RunAgent, on_delete=models.CASCADE, related_name="gifts_given")
+    receiver = models.ForeignKey(RunAgent, on_delete=models.CASCADE, related_name="gifts_received")
+    item = models.CharField(max_length=60)
+    quantity = models.PositiveIntegerField()
+    takt = models.PositiveIntegerField()
+    task = models.ForeignKey(RunTask, on_delete=models.SET_NULL, null=True, related_name="gifts")
+
+    class Meta:
+        ordering = ["id"]
 
 
 class Bid(models.Model):
@@ -369,6 +424,7 @@ class Event(models.Model):
         THOUGHT = "thought", "Gedanke"
         ACTION = "action", "Handlung"
         DEAL = "deal", "Geschäft"
+        GIFT = "gift", "Geschenk"
         TASK = "task", "Aufgabe"
         NOTE = "note", "Zettel"
         SPY = "spy", "Fremder Zettel"
