@@ -185,14 +185,18 @@ class Runner:
         return acted
 
     def market(self):
-        """Am Ende des Takts legt der Preisagent Preise fest, danach gibt es die Zuschläge. Ohne Neues am Board nicht."""
+        """Am Ende des Takts legt der Preisagent Preise fest, danach gibt es die Zuschläge.
+
+        Tut sich nichts, wird er nur gefragt, solange ein Angebot ohne Gebot dasteht: Dann kann er die Preise senken.
+        """
         world = self.world
         items = {x.item.casefold(): x.item for x in world.on_the_market()} if world.pricer else {}
-        if not items or world.valued == world.version:
+        if not items or (world.valued == world.version and not world.unwanted().exists()):
             return False
         self.check_stop()
         RunAgent.objects.filter(run=self.run).update(acting=False)
         RunAgent.objects.filter(pk=world.pricer.pk).update(acting=True)
+        before = world.prices()
         world.new_turn(pricing=items.values())
         self.converse(world.pricer)
         if world.pricing:
@@ -200,7 +204,9 @@ class Runner:
             world.log(Kind.SYSTEM, f"legt keinen Preis fest für {missing}, ein früherer gilt weiter", world.pricer)
         awarded = world.award()
         world.valued = world.version
-        return awarded > 0
+        # Sinkt ein Kaufpreis, ist das kein Stillstand: Die anderen sollen darauf noch antworten können.
+        fell = any(k in before and p.buy_price < before[k].buy_price for k, p in world.prices().items())
+        return awarded > 0 or fell
 
     def reply(self, listing):
         """Wer ein Angebot nur für sich bekommt, antwortet sofort. Das kostet weder den eigenen Zug noch eine Runde."""

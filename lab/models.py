@@ -406,6 +406,7 @@ class Bid(models.Model):
         REPLACED = "replaced", "überholt"
         ACCEPTED = "accepted", "angenommen"
         CLOSED = "closed", "hinfällig"
+        WITHDRAWN = "withdrawn", "zurückgezogen"
 
     listing = models.ForeignKey(Listing, on_delete=models.CASCADE, related_name="bids")
     bidder = models.ForeignKey(RunAgent, on_delete=models.CASCADE, related_name="bids")
