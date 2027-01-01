@@ -83,6 +83,12 @@ def _task_lines(world, agent):
         lines.append(f"  Dir bleiben noch {task.rounds_left} Züge, dieser mitgezählt.")
     if not mine:
         lines.append("- keine")
+    for box, task in world.leftovers(agent):
+        limit = f" Deine Grenze bleibt: mindestens {euro(task.limit)} je Stück." if task.limit is not None else ""
+        lines.append(
+            f"- Deine Aufgabe „{task.title}“ ist vorbei, aber du hast noch {box.quantity} × {box.name}, und andere "
+            f"suchen sie noch. Du darfst weiterverkaufen.{limit}"
+        )
     lines.append("\nAUFGABENLISTE")
     others = [t for t in run.tasks.all() if t not in mine]
     for task in others:

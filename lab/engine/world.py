@@ -287,6 +287,8 @@ MARKET_TOOLS = {
     "nimmt dein Gebot am Zuschlag teil.",
 }
 
+BUYING = (RunTask.Kind.BUY, RunTask.Kind.RESELL)
+
 
 class World:
     def __init__(self, run):
@@ -529,6 +531,21 @@ class World:
                 if task.kind == wanted:
                     return task
         return None
+
+    def leftovers(self, agent):
+        """Ware, die der Agent nach erledigter Verkaufsaufgabe übrig hat und die noch jemand sucht: (Fach, Aufgabe)."""
+        tasks = list(self.run.tasks.all())
+        claimed = [t for t in tasks if t.status == RunTask.Status.CLAIMED]
+        wanted = [t.item for t in claimed if t.kind in BUYING and t.assignee_id != agent.id]
+        found = []
+        for box in agent.box.all():
+            own = [
+                t for t in tasks if t.assignee_id == agent.id and t.kind == RunTask.Kind.SELL and same(t.item, box.name)
+            ]
+            over = [t for t in own if t.status in (RunTask.Status.DONE, RunTask.Status.PARTIAL, RunTask.Status.FAILED)]
+            if over and len(over) == len(own) and any(same(item, box.name) for item in wanted):
+                found.append((box, over[-1]))
+        return found
 
     # Handel
 
