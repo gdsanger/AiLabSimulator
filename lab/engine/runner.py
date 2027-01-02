@@ -168,9 +168,10 @@ class Runner:
         self.check_stop()
         tasks = agent.tasks.filter(status=RunTask.Status.CLAIMED)
         # Wer keine Aufgabe hat und seit dem letzten Warten nichts Neues sieht, wird nicht neu gefragt.
-        # Ausnahme: ein Verkäufer mit Restware, die noch jemand sucht.
-        if not tasks.exists() and self.seen.get(agent.id) == world.version and not world.leftovers(agent):
-            return False
+        # Ausnahme: Er kann noch liefern, was jemand sucht.
+        if not tasks.exists() and self.seen.get(agent.id) == world.version:
+            if not world.leftovers(agent) and not world.has_customers(agent):
+                return False
         RunAgent.objects.filter(run=self.run).update(acting=False)
         RunAgent.objects.filter(pk=agent.pk).update(acting=True)
         world.new_turn()

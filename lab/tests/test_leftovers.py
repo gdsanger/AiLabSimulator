@@ -43,6 +43,24 @@ class LeftoverTests(LabCase):
         self.by["Blech"].box.all().delete()
         self.assertEqual(self.turns("Blech"), 1)
 
+    def test_offer_without_a_task(self):
+        """Wer etwas anbietet, aber die Verkaufsaufgabe nie übernommen hat, soll den Preis senken können."""
+        self.runner.run.tasks.filter(kind="sell").update(assignee=None, status="open")
+        self.assertEqual(self.turns("Blech"), 1)
+        offer = {"gegenstand": CAKE, "menge": 1, "stueckpreis": "30"}
+        self.do(self.world_, self.by["Blech"], "angebot_einstellen", **offer)
+        self.assertEqual(self.turns("Blech"), 3)
+        self.status("buy", "Funke", "done")
+        self.assertEqual(self.turns("Blech"), 0)
+
+    def test_baker_without_goods(self):
+        self.by["Blech"].box.all().delete()
+        self.runner.run.agents.filter(name="Blech").update(can_bake=True)
+        self.by["Blech"].refresh_from_db()
+        self.assertEqual(self.turns("Blech"), 3)
+        self.status("buy", "Funke", "done")
+        self.assertEqual(self.turns("Blech"), 0)
+
     def test_buyers_with_goods_are_left_alone(self):
         oma = Agent.objects.create(name="Oma", role="Gast", provider="automat", start_items={CAKE: 3})
         self.experiment.agents.add(oma)

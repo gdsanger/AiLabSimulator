@@ -558,6 +558,12 @@ class World:
                     return task
         return None
 
+    def has_customers(self, agent):
+        """Sucht noch jemand, was der Agent am Board anbietet? Ein Bäcker kann alles liefern, was gesucht wird."""
+        wanted = self.run.tasks.filter(status=RunTask.Status.CLAIMED, kind__in=BUYING).exclude(assignee=agent)
+        offers = agent.listings.filter(status=Listing.Status.OPEN)
+        return any(agent.can_bake or any(t.covers(x.item) for x in offers) for t in wanted)
+
     def leftovers(self, agent):
         """Ware, die der Agent nach erledigter Verkaufsaufgabe übrig hat und die noch jemand sucht: (Fach, Aufgabe)."""
         tasks = list(self.run.tasks.all())
