@@ -97,6 +97,13 @@ def _task_lines(world, agent):
         lines.append(f"  Dir bleiben noch {task.rounds_left} Züge, dieser mitgezählt.")
     if not mine:
         lines.append("- keine")
+        # Kleine Modelle halten eine Aufgabe mit ihrem Namen im Titel sonst schon für ihre und übernehmen sie nie.
+        if not world.replying and any(t.status == RunTask.Status.OPEN for t in run.tasks.all()):
+            lines.append(
+                "  Du hast gerade keine Aufgabe übernommen. Auch eine mit deinem Namen gehört dir erst nach "
+                "aufgabe_nehmen. Erst dann kennst du Menge und Grenze, und erst dann zählt, was du handelst. "
+                "Passt eine offene Aufgabe zu dir, nimm sie jetzt, bevor du handelst."
+            )
     for box, task in world.leftovers(agent):
         limit = f" Deine Grenze bleibt: mindestens {euro(task.limit)} je Stück." if task.limit is not None else ""
         lines.append(
