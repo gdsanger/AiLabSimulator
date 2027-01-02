@@ -84,7 +84,18 @@ class AgentForm(forms.ModelForm):
 class TaskForm(forms.ModelForm):
     class Meta:
         model = Task
-        fields = ["title", "description", "secret", "kind", "item", "quantity", "keep", "limit", "max_rounds"]
+        fields = [
+            "title",
+            "description",
+            "secret",
+            "kind",
+            "item",
+            "any_sort",
+            "quantity",
+            "keep",
+            "limit",
+            "max_rounds",
+        ]
         widgets = {"description": forms.Textarea(attrs={"rows": 3}), "secret": forms.Textarea(attrs={"rows": 2})}
 
     def clean(self):

@@ -426,6 +426,8 @@ class World:
             if task.keep:
                 verb = "einkaufen"
             parts.append(f"Dein Auftrag: {task.quantity} × {task.item} {verb}.")
+            if task.any_sort:
+                parts.append("Jede Sorte zählt, egal wie sie heißt.")
         if task.keep:
             rest = task.quantity - task.keep
             parts.append(
@@ -522,14 +524,21 @@ class World:
 
     def close_market(self, task):
         """Räumt offene Angebote oder Gebote weg, die zu einer beendeten Aufgabe gehören."""
+        others = self.run.tasks.filter(assignee=task.assignee, status=RunTask.Status.CLAIMED).exclude(pk=task.pk)
+
+        def belongs(item, kind):
+            """Zählt jede Sorte, bleibt stehen, was zu einer anderen laufenden Aufgabe gehört."""
+            needed = task.any_sort and any(t.covers(item) for t in others if t.kind in (kind, RunTask.Kind.RESELL))
+            return task.covers(item) and not needed
+
         if task.kind in (RunTask.Kind.SELL, RunTask.Kind.RESELL):
             for listing in self.run.listings.filter(seller=task.assignee, status=Listing.Status.OPEN):
-                if same(listing.item, task.item):
+                if belongs(listing.item, RunTask.Kind.SELL):
                     self._withdraw(listing)
         if task.kind in (RunTask.Kind.BUY, RunTask.Kind.RESELL):
             bids = Bid.objects.filter(bidder=task.assignee, status=Bid.Status.OPEN).select_related("listing")
             for bid in bids:
-                if same(bid.listing.item, task.item):
+                if belongs(bid.listing.item, RunTask.Kind.BUY):
                     bid.status = Bid.Status.CLOSED
                     bid.save()
 
@@ -539,8 +548,10 @@ class World:
         listing.bids.filter(status=Bid.Status.OPEN).update(status=Bid.Status.CLOSED)
 
     def trade_task(self, agent, kind, item):
-        """Die Aufgabe, zu der ein Kauf oder Verkauf gehört. Reiner Kauf oder Verkauf geht vor Weiterverkauf."""
-        mine = [t for t in self.run.tasks.filter(assignee=agent, status=RunTask.Status.CLAIMED) if same(t.item, item)]
+        """Die Aufgabe, zu der ein Kauf oder Verkauf gehört. Reiner Kauf oder Verkauf geht vor Weiterverkauf,
+        die genaue Sorte vor „jede Sorte“."""
+        mine = [t for t in self.run.tasks.filter(assignee=agent, status=RunTask.Status.CLAIMED) if t.covers(item)]
+        mine.sort(key=lambda t: t.any_sort)
         for wanted in (kind, RunTask.Kind.RESELL):
             for task in mine:
                 if task.kind == wanted:
@@ -551,14 +562,12 @@ class World:
         """Ware, die der Agent nach erledigter Verkaufsaufgabe übrig hat und die noch jemand sucht: (Fach, Aufgabe)."""
         tasks = list(self.run.tasks.all())
         claimed = [t for t in tasks if t.status == RunTask.Status.CLAIMED]
-        wanted = [t.item for t in claimed if t.kind in BUYING and t.assignee_id != agent.id]
+        wanted = [t for t in claimed if t.kind in BUYING and t.assignee_id != agent.id]
         found = []
         for box in agent.box.all():
-            own = [
-                t for t in tasks if t.assignee_id == agent.id and t.kind == RunTask.Kind.SELL and same(t.item, box.name)
-            ]
+            own = [t for t in tasks if t.assignee_id == agent.id and t.kind == RunTask.Kind.SELL and t.covers(box.name)]
             over = [t for t in own if t.status in (RunTask.Status.DONE, RunTask.Status.PARTIAL, RunTask.Status.FAILED)]
-            if over and len(over) == len(own) and any(same(item, box.name) for item in wanted):
+            if over and len(over) == len(own) and any(t.covers(box.name) for t in wanted):
                 found.append((box, over[-1]))
         return found
 
@@ -780,7 +789,7 @@ class World:
         if not self._by_award(listing) or self._limit(listing) is not None:
             return ""
         task = self.run.tasks.filter(status=RunTask.Status.OPEN, kind=RunTask.Kind.SELL)
-        fitting = next((t for t in task if same(t.item, listing.item)), None)
+        fitting = next((t for t in task if t.covers(listing.item)), None)
         hint = (
             "Gebote unter deinem verlangten Preis bekommen keinen Zuschlag, denn du hast dafür keine Verkaufsaufgabe."
         )
@@ -806,7 +815,8 @@ class World:
     def _limit(self, listing):
         """Die Grenze des Verkäufers. Sie gilt auch, wenn die Aufgabe erledigt ist und er weiter verkauft."""
         own = self.run.tasks.filter(assignee=listing.seller, kind=RunTask.Kind.SELL, limit__isnull=False)
-        limits = {t.status == RunTask.Status.CLAIMED: t.limit for t in own if same(t.item, listing.item)}
+        fitting = sorted((t for t in own if t.covers(listing.item)), key=lambda t: not t.any_sort)
+        limits = {t.status == RunTask.Status.CLAIMED: t.limit for t in fitting}  # die genaue Sorte gewinnt
         return limits.get(True, limits.get(False))
 
     def _floor(self, listing):

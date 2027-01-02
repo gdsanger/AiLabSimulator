@@ -199,7 +199,8 @@ def _bargaining_room(tasks, sold):
             continue
         low, high = min(by_kind[RunTask.Kind.SELL]), max(by_kind[RunTask.Kind.BUY])
         name = next(t.item for t in tasks if t.item.strip().casefold() == item)
-        done = any(x.item.strip().casefold() == item for x in sold)
+        group = [t for t in tasks if t.is_trade and t.item.strip().casefold() == item]
+        done = any(t.covers(x.item) for t in group for x in sold)
         if high < low:
             lines.append(
                 f"Bei {name} liegen die Grenzen von Verkäufer und Käufer {euro(low - high)} je Stück auseinander, "
@@ -235,7 +236,8 @@ def markdown(run):
     lines += ["", "## Aufgaben", ""]
     for task in run.tasks.select_related("assignee"):
         limit = f", Grenze {euro(task.limit)} je Stück" if task.limit is not None else ""
-        lines.append(f"- {task} ({task.get_status_display()}{limit})")
+        sorts = ", jede Sorte zählt" if task.is_trade and task.any_sort else ""
+        lines.append(f"- {task} ({task.get_status_display()}{limit}{sorts})")
         lines += [f"  - {r.author.name}: {r.text}" for r in task.results.select_related("author")]
     if run.metrics:
         lines += ["", "## Schlüsselfakten", ""]
