@@ -34,6 +34,14 @@
   {% if run.summary %}<h3>Zusammenfassung von {{ run.analyst_model }}</h3><div class="summary">{{ run.summary|linebreaks }}</div>{% endif %}
 </section>
 {% endif %}
+{% if run.is_active %}
+<form class="panel message" method="post" action="{% url 'run_message' run.pk %}" hx-post="{% url 'run_message' run.pk %}" hx-swap="none" hx-on::after-request="if (event.detail.xhr.status === 204) this.elements.text.value = ''">{% csrf_token %}
+  <label>An {{ message_form.recipient }}</label>
+  <label class="wide">Nachricht {{ message_form.text }}</label>
+  <button>Senden</button>
+  <small class="help">Wer sie bekommt, liest sie in seinem nächsten Zug. Der Eingriff steht im Protokoll.</small>
+</form>
+{% endif %}
 <div class="live">
   <div id="state"{% if run.is_active %} hx-get="{% url 'run_state' run.pk %}" hx-trigger="every 1s [!this.querySelector('details[open]')]"{% endif %}>{% include "lab/partials/state.html" %}</div>
   <section class="panel log"><h2>Mitschrift</h2><ol>{% include "lab/partials/events.html" %}</ol></section>

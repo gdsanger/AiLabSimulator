@@ -133,7 +133,9 @@ class Runner:
                 if done == total:
                     return "Alle Aufgaben sind erledigt."
                 return f"Keine Aufgabe ist mehr offen, {done} von {total} sind ganz erledigt."
-            idle = 0 if any(acted) else idle + 1
+            # Auf eine Nachricht von außen soll jeder noch antworten können, bevor es Stillstand heißt.
+            waiting = any(world.unheard(agent) for agent in world.agents)
+            idle = 0 if waiting or any(acted) else idle + 1
             if idle == IDLE_TAKTS:
                 return f"Stillstand: {IDLE_TAKTS} Takte lang hat niemand gehandelt."
         return "Die Höchstzahl der Takte ist erreicht."
@@ -168,9 +170,9 @@ class Runner:
         self.check_stop()
         tasks = agent.tasks.filter(status=RunTask.Status.CLAIMED)
         # Wer keine Aufgabe hat und seit dem letzten Warten nichts Neues sieht, wird nicht neu gefragt.
-        # Ausnahme: Er kann noch liefern, was jemand sucht.
+        # Ausnahmen: Er hat Post von außen, oder er kann noch liefern, was jemand sucht.
         if not tasks.exists() and self.seen.get(agent.id) == world.version:
-            if not world.leftovers(agent) and not world.has_customers(agent):
+            if not world.unheard(agent) and not world.leftovers(agent) and not world.has_customers(agent):
                 return False
         RunAgent.objects.filter(run=self.run).update(acting=False)
         RunAgent.objects.filter(pk=agent.pk).update(acting=True)
@@ -227,6 +229,7 @@ class Runner:
 
     def converse(self, agent):
         world = self.world
+        world.hear(agent)
         system = prompts.system_prompt(agent, self.run, world.pricer)
         view = prompts.market_situation(world) if world.is_pricing else prompts.situation(world, agent)
         messages = [{"role": "user", "text": view}]

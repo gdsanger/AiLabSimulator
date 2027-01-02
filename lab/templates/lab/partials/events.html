@@ -2,7 +2,7 @@
 {% for event in events %}
 <li class="event {{ event.kind }}"{% if event.agent %} style="--agent:{{ event.agent.color }}"{% endif %}>
   <span class="when">Takt {{ event.takt }}</span>
-  <span class="who">{% if event.agent %}{{ event.agent.emoji }} {{ event.agent.name }}{% else %}🧪{% endif %}</span>
+  <span class="who">{% if event.agent %}{{ event.agent.emoji }} {{ event.agent.name }}{% elif event.kind == "human" %}🧑 Du{% else %}🧪{% endif %}</span>
   <span class="kind">{{ event.get_kind_display }}</span>
   <span class="what">{{ event.text|linebreaksbr }}</span>
 </li>

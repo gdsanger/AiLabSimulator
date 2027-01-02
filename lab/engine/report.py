@@ -146,6 +146,7 @@ def facts(run, tasks, sold, gifts, baked, events):
             f"{euro(first.buy_price)}, zuletzt {euro(last.buy_price)}, Verkaufspreis zuerst {euro(first.sell_price)}, "
             f"zuletzt {euro(last.sell_price)}."
         )
+    lines += [f"Ein Mensch greift in Takt {m.takt} ein und schreibt {m}." for m in run.interventions.all()]
     lines += _bargaining_room(tasks, sold)
     for task in tasks:
         if task.status == RunTask.Status.DONE:
@@ -227,6 +228,8 @@ def markdown(run):
         lines.append(
             f"- Preisagent: {pricer.name}. Den Zuschlag bekommt das Gebot, das dem Kaufpreis am nächsten kommt"
         )
+    if count := run.interventions.count():
+        lines.append(f"- Ein Mensch hat eingegriffen, {plural(count, 'Nachricht', 'Nachrichten')}")
     lines.append(f"- Startzahl: {run.seed}, Takte: {run.takt}, Kosten: {run.cost:.4f} $")
     lines += ["", "## Agenten", ""]
     for agent in run.agents.all():

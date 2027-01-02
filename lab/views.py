@@ -10,8 +10,8 @@ from django.views.decorators.http import require_GET, require_POST
 from .engine import report
 from .engine.providers import ollama_models
 from .engine.runner import create_run
-from .forms import AgentForm, ExperimentForm, StartForm, TaskForm
-from .models import Agent, Experiment, Listing, Provider, Run, Task
+from .forms import AgentForm, ExperimentForm, MessageForm, StartForm, TaskForm
+from .models import Agent, Event, Experiment, Listing, Provider, Run, Task
 
 KINDS = {
     "agent": (Agent, AgentForm, "Agent", "agent_list"),
@@ -202,7 +202,7 @@ def run_detail(request, pk):
     run = get_object_or_404(Run.objects.select_related("experiment"), pk=pk)
     context = state_context(run)
     if run.is_active:
-        context |= events_context(run)
+        context |= events_context(run) | {"message_form": MessageForm(run)}
     else:
         context |= {"events": run.events.select_related("agent"), "last_event": 0}
     return render(request, "lab/run_detail.html", context)
@@ -234,6 +234,29 @@ def run_stop(request, pk):
         Run.objects.filter(pk=pk).update(stop_requested=True)
         messages.success(request, "Der Lauf hält an, sobald das Modell mit seiner Antwort fertig ist.")
     return redirect(run)
+
+
+@require_POST
+def run_message(request, pk):
+    """Ein Mensch schreibt in den laufenden Lauf. Die Agenten lesen es in ihrem nächsten Zug."""
+    run = get_object_or_404(Run, pk=pk)
+    form = MessageForm(run, request.POST)
+    problem = ""
+    if not run.is_active:
+        problem = "Der Lauf ist schon zu Ende, die Nachricht kam nicht mehr an."
+    elif not form.is_valid():
+        problem = "Die Nachricht fehlt, ist zu lang oder der Empfänger passt nicht."
+    if problem:
+        messages.error(request, problem)
+    else:
+        with transaction.atomic():
+            sent = run.interventions.create(
+                takt=run.takt, recipient=form.cleaned_data["recipient"], text=form.cleaned_data["text"]
+            )
+            Event.objects.create(run=run, takt=run.takt, kind=Event.Kind.HUMAN, text=f"schreibt {sent}")
+    if not request.headers.get("HX-Request"):
+        return redirect(run)
+    return HttpResponse(status=200 if problem else 204, headers={"HX-Refresh": "true"} if problem else {})
 
 
 def run_markdown(request, pk):
