@@ -25,6 +25,7 @@ urlpatterns = [
     path("laeufe/<int:pk>/stand/", views.run_state, name="run_state"),
     path("laeufe/<int:pk>/ereignisse/", views.run_events, name="run_events"),
     path("laeufe/<int:pk>/stoppen/", views.run_stop, name="run_stop"),
+    path("laeufe/<int:pk>/nachricht/", views.run_message, name="run_message"),
     path("laeufe/<int:pk>/loeschen/", views.delete, {"kind": "run"}, name="run_delete"),
     path("laeufe/<int:pk>/protokoll.md", views.run_markdown, name="run_markdown"),
 ]

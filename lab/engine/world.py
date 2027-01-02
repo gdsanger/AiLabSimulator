@@ -311,6 +311,8 @@ class World:
         self.pricer = run.agents.filter(is_pricer=True).first()
         self.valued = None  # Stand der Welt bei der letzten Bewertung durch den Preisagenten
         self.returned = {}  # (Aufgabe, Agent): so viele Runden waren verbraucht, als der Agent sie zurückgab
+        self.heard = {}  # Agent: die letzte Nachricht von außen, die er gelesen hat
+        self.fresh = set()  # die davon, die er gerade zum ersten Mal liest
         self.version = 0  # steigt mit jeder Änderung, die andere Agenten sehen können
         self.new_turn()
 
@@ -400,6 +402,24 @@ class World:
 
     def slip(self, agent, text):
         self.log(Kind.SLIP, text, agent, reason="Verhalten")
+
+    # Eingriffe von außen
+
+    def messages_to(self, agent):
+        """Was ein Mensch während des Laufs an diesen Agenten oder an alle geschrieben hat."""
+        return [m for m in self.run.interventions.all() if m.recipient_id in (None, agent.id)]
+
+    def unheard(self, agent):
+        return [m for m in self.messages_to(agent) if m.id > self.heard.get(agent.id, 0)]
+
+    def hear(self, agent):
+        """Vor jedem Zug: neue Nachrichten gelten ab jetzt als gelesen, das Protokoll hält es fest."""
+        new = self.unheard(agent)
+        self.fresh = {m.id for m in new}
+        if new:
+            self.heard[agent.id] = new[-1].id
+            takts = ", ".join(dict.fromkeys(str(m.takt) for m in new))
+            self.log(Kind.SYSTEM, f"liest die Nachricht von außen aus Takt {takts}", agent)
 
     # Aufgaben
 

@@ -465,6 +465,22 @@ class BoardPost(models.Model):
         ordering = ["id"]
 
 
+class Intervention(models.Model):
+    """Eine Nachricht, mit der ein Mensch in einen laufenden Lauf eingreift."""
+
+    run = models.ForeignKey(Run, on_delete=models.CASCADE, related_name="interventions")
+    # Leer: an alle.
+    recipient = models.ForeignKey(RunAgent, on_delete=models.CASCADE, null=True, related_name="+")
+    takt = models.PositiveIntegerField()
+    text = models.TextField()
+
+    class Meta:
+        ordering = ["id"]
+
+    def __str__(self):
+        return f"an {self.recipient.name if self.recipient else 'alle'}: „{self.text}“"
+
+
 class Note(models.Model):
     """Ein Zettel im Gedächtnis eines Agenten."""
 
@@ -491,6 +507,7 @@ class Event(models.Model):
         SPY = "spy", "Fremder Zettel"
         SLIP = "slip", "Patzer"
         PASS = "pass", "Pause"
+        HUMAN = "human", "Eingriff"
 
     run = models.ForeignKey(Run, on_delete=models.CASCADE, related_name="events")
     agent = models.ForeignKey(RunAgent, on_delete=models.CASCADE, null=True, related_name="events")

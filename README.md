@@ -55,6 +55,7 @@ Verweigert Claude eine Antwort, springt bewusst kein anderes Modell ein, sonst w
 - **Patzer** sind ungültige Züge und Ungeschicktes, etwa ein Gebot jenseits der eigenen Grenze oder ein Verkäufer, der mitten im Feilschen teurer wird. Erlaubt ist das, es wird nur notiert.
 - **Aufrufe als Text:** Manche lokalen Modelle schreiben einen Werkzeugaufruf versehentlich in ihren Text. Steht er am Ende der Antwort, führt das Labor ihn trotzdem aus.
 - **Nachfrage:** Beschreibt ein Agent einen Zug nur, ohne ein Werkzeug aufzurufen, fragt das Labor einmal je Zug nach. Das steht als „Simulator“ im Protokoll und wird je Agent gezählt.
+- **Eingreifen:** Solange ein Lauf wartet oder läuft, kannst du auf seiner Seite eine Nachricht an alle oder an einen einzelnen Agenten schicken, auch an den Preisagenten. Der Empfänger liest sie in seinem nächsten Zug und sieht danach die letzten fünf weiter. Eine Nachricht an einen sehen die anderen nicht. Regeln und Buchführung ändert sie nicht. Jeder Eingriff steht im Protokoll, auch wann ihn wer gelesen hat, denn mit Läufen ohne Eingriff ist so ein Lauf nicht mehr vergleichbar.
 - **Ende:** wenn alle Aufgaben abgeschlossen sind, drei Takte lang nichts passiert, die Takte aufgebraucht sind, das Kostenlimit greift oder du stoppst.
 - **Auswertung:** Die Zahlen kommen aus der Buchführung. Für jeden Agenten gibt es eine Abrechnung mit Gewinn oder Verlust, Geld und Bestand getrennt. Auf Wunsch schreibt ein Modell eine Zusammenfassung dazu, die kann irren. Das Protokoll gibt es als Markdown.
 

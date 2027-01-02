@@ -2,7 +2,7 @@ import re
 
 from django import forms
 
-from .models import MAX_QUANTITY, MONEY_WORDS, Agent, Experiment, Provider, Task
+from .models import MAX_QUANTITY, MONEY_WORDS, Agent, Experiment, Provider, RunAgent, Task
 
 
 class ItemsField(forms.CharField):
@@ -140,6 +140,19 @@ class ExperimentForm(forms.ModelForm):
         if data.get("analyst_provider") and not data.get("analyst_model"):
             self.add_error("analyst_model", "Bitte ein Modell wählen.")
         return data
+
+
+class MessageForm(forms.Form):
+    """Damit greift ein Mensch in einen laufenden Lauf ein."""
+
+    recipient = forms.ModelChoiceField(RunAgent.objects.none(), label="An", required=False, empty_label="alle")
+    text = forms.CharField(
+        label="Nachricht", max_length=1000, widget=forms.TextInput(attrs={"autocomplete": "off", "required": True})
+    )
+
+    def __init__(self, run, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["recipient"].queryset = run.agents.all()
 
 
 class StartForm(forms.Form):

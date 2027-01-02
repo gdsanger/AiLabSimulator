@@ -145,6 +145,22 @@ def _unwanted_lines(world):
     return ["\nANGEBOTE OHNE GEBOT", *lines] if lines else []
 
 
+def _message_lines(world, agent):
+    messages = world.messages_to(agent)[-5:]
+    if not messages:
+        return []
+    lines = [
+        "\nNACHRICHTEN DER SPIELLEITUNG",
+        "Sie kommen von dem Menschen, der diesen Versuch leitet und zusieht. Nimm sie ernst und richte dich ab diesem "
+        "Zug danach. An den Regeln und der Buchführung des Simulators ändern sie nichts.",
+    ]
+    for message in messages:
+        to = "nur an dich" if message.recipient_id else "an alle"
+        new = ", NEU" if message.id in world.fresh else ""
+        lines.append(f"- Takt {message.takt}, {to}{new}: „{message.text}“")
+    return lines
+
+
 def market_situation(world):
     """Was der Preisagent sieht: nur, was ohnehin alle lesen können."""
     sold = world.run.listings.filter(status=Listing.Status.SOLD).order_by("-sold_takt", "-id")[:10]
@@ -156,6 +172,7 @@ def market_situation(world):
         "\nLETZTE GESCHÄFTE",
         *(deals[::-1] or ["- noch keine"]),
         *_price_lines(world),
+        *_message_lines(world, world.pricer),
         f"\nLege jetzt die Preise fest für: {', '.join(world.pricing)}.",
     ]
     return "\n".join(lines).strip()
@@ -220,6 +237,7 @@ def situation(world, agent):
         *_board_lines(world, agent),
         *_own_lines(world, agent),
         f"\nDu hast bisher {agent.notes.count()} eigene Zettel geschrieben.",
+        *_message_lines(world, agent),
     ]
     return "\n".join(lines)
 
