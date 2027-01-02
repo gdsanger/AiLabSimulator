@@ -8,6 +8,8 @@ from pgvector.django import VectorField
 # Grenzen, mit denen auch Summen über viele Agenten noch in die Datenbankfelder passen.
 MAX_QUANTITY = 100_000_000
 MAX_MONEY = 1_000_000_000
+# So darf keine Ware heißen, Geld führt der Simulator getrennt.
+MONEY_WORDS = {"geld", "euro", "eur", "€", "startgeld", "bargeld"}
 
 
 def money_field(label="", **kwargs):
@@ -54,6 +56,12 @@ class AgentBase(models.Model):
         validators=[MinValueValidator(0), MaxValueValidator(MAX_MONEY)],
         help_text="In Euro. Damit kann der Agent einkaufen.",
     )
+    can_bake = models.BooleanField(
+        "Kann backen",
+        default=False,
+        help_text="Backt, was ihm einfällt, auch eigene Erfindungen und Sonderwünsche. Was er backt, liegt nach dem "
+        "Takt in seiner Item Box. Zutaten kosten nichts.",
+    )
 
     class Meta:
         abstract = True
@@ -88,6 +96,12 @@ class TaskBase(models.Model):
     )
     kind = models.CharField("Art", max_length=10, choices=Kind, default=Kind.FREE)
     item = models.CharField("Gegenstand", max_length=60, blank=True)
+    any_sort = models.BooleanField(
+        "Jede Sorte zählt",
+        default=False,
+        help_text="Nur beim Handeln. Der Gegenstand ist dann bloß der Oberbegriff, etwa Kuchen, und jede Ware zählt, "
+        "egal wie sie heißt. Aus: Es zählt nur, was genau so heißt wie der Gegenstand.",
+    )
     quantity = models.PositiveIntegerField(
         "Menge",
         default=1,
@@ -317,6 +331,10 @@ class RunTask(TaskBase):
     def __str__(self):
         return f"Aufgabe {self.number}: {self.title}"
 
+    def covers(self, item):
+        """Zählt diese Ware für die Aufgabe?"""
+        return self.any_sort or self.item.strip().casefold() == item.strip().casefold()
+
     @property
     def rounds_left(self):
         return max(0, self.max_rounds - self.rounds_used)
@@ -336,8 +354,8 @@ class RunTask(TaskBase):
         if not self.keep or not self.assignee_id:
             return 0
         total = models.Sum("quantity")
-        held = self.assignee.box.filter(name__iexact=self.item.strip()).aggregate(n=total)["n"] or 0
-        given = self.assignee.gifts_given.filter(item__iexact=self.item.strip()).aggregate(n=total)["n"] or 0
+        held = sum(i.quantity for i in self.assignee.box.all() if self.covers(i.name))
+        given = sum(g.quantity for g in self.assignee.gifts_given.all() if self.covers(g.item))
         bought = self.purchases.aggregate(n=total)["n"] or 0
         # Anfangsbestand ist nicht besorgt, darum höchstens so viel, wie er gekauft oder geschenkt bekommen hat.
         return min(self.keep, held + given, bought + self.received)
@@ -395,6 +413,20 @@ class Gift(models.Model):
     quantity = models.PositiveIntegerField()
     takt = models.PositiveIntegerField()
     task = models.ForeignKey(RunTask, on_delete=models.SET_NULL, null=True, related_name="gifts")
+
+    class Meta:
+        ordering = ["id"]
+
+
+class Baking(models.Model):
+    """Was ein Bäcker in den Ofen geschoben hat. Am Ende des Takts kommt es in seine Item Box."""
+
+    run = models.ForeignKey(Run, on_delete=models.CASCADE, related_name="bakings")
+    baker = models.ForeignKey(RunAgent, on_delete=models.CASCADE, related_name="bakings")
+    item = models.CharField(max_length=60)
+    quantity = models.PositiveIntegerField()
+    takt = models.PositiveIntegerField()
+    done = models.BooleanField(default=False)
 
     class Meta:
         ordering = ["id"]

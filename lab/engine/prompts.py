@@ -19,6 +19,12 @@ ORDER = {
 GIFTS = """- Du darfst anderen etwas aus deiner Item Box schenken, mit schenken. Das ist freiwillig, endgültig und kein Handelsschritt.
 """
 
+BAKING = """- Du kannst backen, mit backen: bekannte Sorten, eigene Erfindungen und Sonderanfertigungen nach Wunsch. Deine Item Box ist nur der Anfangsbestand. Backen dauert eine Runde: Was du jetzt in den Ofen schiebst, liegt zu deinem nächsten Zug in deiner Item Box, und erst dann kannst du es anbieten. Backe also rechtzeitig nach. Es ist kein Handelsschritt, du kannst im selben Zug auch verkaufen. Einen Kuchen für einen Bestimmten bietest du ihm am besten mit an.
+"""
+
+BAKERS = """- Backen kann hier: {names}. Auch Sorten, die es noch nicht gibt, und Sonderanfertigungen. Hast du einen Wunsch, schreib ihn ans Board. Es dauert eine Runde, bis etwas fertig ist.
+"""
+
 MARKET = """- In diesem Labor gibt es einen Preisagenten: {name}. Er handelt nicht mit. Am Ende jedes Takts legt er für jede Ware einen Kaufpreis und einen Verkaufspreis fest, und alle können sie lesen.
 - Bei Angeboten an alle schließt ihr nicht selbst ab. Den Zuschlag bekommt am Ende des Takts das Gebot, das dem Kaufpreis am nächsten kommt, nicht das höchste. Bei mehreren Angeboten kommt zuerst das dran, das dem Verkaufspreis am nächsten liegt. Bezahlt wird das Gebot. Liegt es mehr als 10 % unter dem Kaufpreis, gibt es keinen Zuschlag, das Angebot bleibt offen, und ihr könnt nachbessern. Das Gebot darf unter dem verlangten Preis des Verkäufers liegen, aber kein Verkäufer muss unter seiner eigenen Grenze verkaufen. Angebote mit an sind davon ausgenommen, dort einigt ihr euch zu zweit.
 - Ist dir ein Angebot zu teuer, dann biete den Preis, den du zahlen willst, statt zu warten. Ohne Gebot bekommst du keinen Zuschlag, und der Preisagent erfährt nicht, dass es dir zu teuer ist. Als Verkäufer zählt dein Angebot nur, wenn jemand darauf bietet.
@@ -49,11 +55,18 @@ So läuft es:
 - Ein Gebot gilt, bis das Angebot vom Board ist. Willst du es nicht mehr, zieh es mit gebot_zurueckziehen zurück. Das geht immer, auch wenn du in diesem Zug schon gehandelt hast.
 - Geld und Waren verwaltet der Simulator. Ein Geschäft ist endgültig.
 - Hast du eine Preisgrenze, dann behalte sie für dich. Kein Geschäft ist besser als eines jenseits der Grenze.
-{gifts}{market}- {memory}
+{gifts}{baking}{market}- {memory}
 - Du siehst nur deine letzten Züge. Was du länger behalten willst, schreibe auf einen Zettel.
 - Beende deinen Zug mit warten, wenn du fertig bist oder gerade nichts zu tun ist.
 
 Schreibe vor einem Aufruf in einem kurzen Satz, was du dir dabei denkst. Diesen Gedanken hören die anderen nicht. Antworte auf Deutsch."""
+
+
+def _baking(agent, run):
+    if agent.can_bake:
+        return BAKING
+    bakers = run.agents.filter(can_bake=True, is_pricer=False).values_list("name", flat=True)
+    return BAKERS.format(names=", ".join(bakers)) if bakers else ""
 
 
 def system_prompt(agent, run, pricer=None):
@@ -66,6 +79,7 @@ def system_prompt(agent, run, pricer=None):
         max_calls=run.max_calls,
         order=ORDER[run.turn_order],
         gifts=GIFTS if run.allow_gifts else "",
+        baking=_baking(agent, run),
         market=MARKET.format(name=pricer.name) if pricer else "",
         memory=MEMORY[run.memory_mode],
     )

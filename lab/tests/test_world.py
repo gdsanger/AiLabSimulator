@@ -172,7 +172,7 @@ class TaskTests(LabCase):
         self.do(world, funke, "ergebnis_schreiben", aufgabe=number, text="42")
         self.assertIn("Funke: 42", prompts.situation(world, blech))
         self.do(world, blech, "aufgabe_abschliessen", aufgabe=number)
-        self.assertIn("ergebnis_schreiben", [t["name"] for t in world.tool_specs()])
+        self.assertIn("ergebnis_schreiben", [t["name"] for t in world.tool_specs(world.agents[0])])
 
 
 class MemoryTests(LabCase):

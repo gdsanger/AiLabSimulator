@@ -74,11 +74,11 @@ class GiftTests(LabCase):
 
     def test_only_when_allowed(self):
         world, blech, _ = self.world()
-        self.assertNotIn("schenken", [t["name"] for t in world.tool_specs()])
+        self.assertNotIn("schenken", [t["name"] for t in world.tool_specs(world.agents[0])])
         self.assertNotIn("schenken", prompts.system_prompt(blech, world.run))
         self.give(world, blech, ok=False)
         world, blech, _ = self.world(allow_gifts=True)
-        self.assertIn("schenken", [t["name"] for t in world.tool_specs()])
+        self.assertIn("schenken", [t["name"] for t in world.tool_specs(world.agents[0])])
         self.assertIn("schenken", prompts.system_prompt(blech, world.run))
 
     def test_gift_fulfils_a_buying_task(self):

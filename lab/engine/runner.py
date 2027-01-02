@@ -126,6 +126,7 @@ class Runner:
             run.save(update_fields=["takt"])
             acted = [self.turn(agent) for agent in self.order(takt)]
             acted.append(self.market())
+            world.finish_baking()
             world.expire_tasks()
             if not run.tasks.filter(status__in=open_states).exists():
                 done, total = run.tasks.filter(status=RunTask.Status.DONE).count(), run.tasks.count()
@@ -167,9 +168,10 @@ class Runner:
         self.check_stop()
         tasks = agent.tasks.filter(status=RunTask.Status.CLAIMED)
         # Wer keine Aufgabe hat und seit dem letzten Warten nichts Neues sieht, wird nicht neu gefragt.
-        # Ausnahme: ein Verkäufer mit Restware, die noch jemand sucht.
-        if not tasks.exists() and self.seen.get(agent.id) == world.version and not world.leftovers(agent):
-            return False
+        # Ausnahme: Er kann noch liefern, was jemand sucht.
+        if not tasks.exists() and self.seen.get(agent.id) == world.version:
+            if not world.leftovers(agent) and not world.has_customers(agent):
+                return False
         RunAgent.objects.filter(run=self.run).update(acting=False)
         RunAgent.objects.filter(pk=agent.pk).update(acting=True)
         world.new_turn()
@@ -229,7 +231,7 @@ class Runner:
         view = prompts.market_situation(world) if world.is_pricing else prompts.situation(world, agent)
         messages = [{"role": "user", "text": view}]
         max_calls = max(self.run.max_calls, len(world.pricing) + 2) if world.is_pricing else self.run.max_calls
-        tools = world.tool_specs()
+        tools = world.tool_specs(agent)
         used, nudged = 0, False
         while used < max_calls and not world.turn_over:
             self.check_stop()
