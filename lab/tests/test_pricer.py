@@ -43,9 +43,9 @@ class PricerTests(LabCase):
         self.assertEqual(set(self.by), {"Blech", "Funke", "Oma"})
         self.assertEqual((self.world_.pricer.name, self.world_.pricer.money), ("Waage", 0))
         self.act("Blech", "preise_festlegen", ok=False, gegenstand=CAKE, kaufpreis="1", verkaufspreis="1")
-        self.assertNotIn("preise_festlegen", [t["name"] for t in self.world_.tool_specs()])
+        self.assertNotIn("preise_festlegen", [t["name"] for t in self.world_.tool_specs(self.world_.agents[0])])
         self.world_.new_turn(pricing=[CAKE])
-        self.assertEqual([t["name"] for t in self.world_.tool_specs()], ["preise_festlegen"])
+        self.assertEqual([t["name"] for t in self.world_.tool_specs(self.world_.agents[0])], ["preise_festlegen"])
 
     def test_nearest_bid_wins_and_pays_its_own_bid(self):
         self.claim("Blech", "sell", limit=2)

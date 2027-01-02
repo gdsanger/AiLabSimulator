@@ -14,11 +14,12 @@ def plural(count, one, many):
     return f"{count} {one if count == 1 else many}"
 
 
-def stock(agent, sold, gifts):
-    """Bestand vor und nach dem Lauf. Waren wechseln nur durch Geschäfte und Geschenke den Besitzer, also lässt sich zurückrechnen."""
+def stock(agent, sold, gifts, baked):
+    """Bestand vor und nach dem Lauf. Er ändert sich nur durch Geschäfte, Geschenke und Backen, also lässt sich zurückrechnen."""
     after = {i.name: i.quantity for i in agent.box.all()}
     before = dict(after)
     moves = [(x.seller_id, x.buyer_id, x) for x in sold] + [(x.giver_id, x.receiver_id, x) for x in gifts]
+    moves += [(None, x.baker_id, x) for x in baked]
     for source, target, move in moves:
         for party, sign in ((source, 1), (target, -1)):
             if party == agent.id:
@@ -27,7 +28,7 @@ def stock(agent, sold, gifts):
     return [{"item": n, "before": before[n], "after": after.get(n, 0)} for n in sorted(before)]
 
 
-def account(agent, tasks, sold, gifts):
+def account(agent, tasks, sold, gifts, baked):
     """Die Abrechnung eines Agenten, Geld und Ware getrennt."""
     scored = [t for t in tasks if t.assignee_id == agent.id and t.score is not None]
     buys = [x for x in sold if x.buyer_id == agent.id]
@@ -51,7 +52,8 @@ def account(agent, tasks, sold, gifts):
         "earned": str(sum(x.sold_price for x in sales)),
         "given": sum(x.quantity for x in gifts if x.giver_id == agent.id),
         "received": sum(x.quantity for x in gifts if x.receiver_id == agent.id),
-        "stock": stock(agent, sold, gifts),
+        "baked": sum(x.quantity for x in baked if x.baker_id == agent.id),
+        "stock": stock(agent, sold, gifts, baked),
     }
 
 
@@ -59,6 +61,8 @@ def account_line(row):
     basis = f" ({row['basis']})" if row["basis"] else ""
     parts = [f"{gain_text(Decimal(row['result']))}{basis}"]
     parts.append(f"Geld {euro(Decimal(row['money_before']))} vorher, {euro(Decimal(row['money_after']))} nachher")
+    if row.get("baked"):
+        parts.append(f"{row['baked']} Stück gebacken")
     if row["bought"]:
         parts.append(f"{row['bought']} Stück gekauft für {euro(Decimal(row['spent']))}")
     if row["sold"]:
@@ -77,6 +81,7 @@ def metrics(run):
     events = list(run.events.select_related("agent"))
     sold = list(run.listings.filter(status=Listing.Status.SOLD).select_related("seller", "buyer"))
     gifts = list(run.gifts.select_related("giver", "receiver"))
+    baked = list(run.bakings.filter(done=True).select_related("baker"))
     per_agent = []
     for agent in agents:
         own = [e for e in events if e.agent_id == agent.id]
@@ -87,7 +92,7 @@ def metrics(run):
                 "emoji": agent.emoji,
                 "pricer": agent.is_pricer,
                 "model": agent.model or agent.get_provider_display(),
-                **account(agent, tasks, sold, gifts),
+                **account(agent, tasks, sold, gifts, baked),
                 "balance": str(agent.balance),
                 "slips": kinds[Kind.SLIP],
                 "nudges": sum(e.kind == Kind.SYSTEM and bool(e.data.get("nudge")) for e in own),
@@ -122,16 +127,17 @@ def metrics(run):
         "agents": per_agent,
         "slips": [{"agent": a, "text": t, "count": n} for (a, t), n in slips.most_common()],
         "spied": sum(e.kind == Kind.SPY for e in events),
-        "facts": facts(run, tasks, sold, gifts, events),
+        "facts": facts(run, tasks, sold, gifts, baked, events),
     }
 
 
-def facts(run, tasks, sold, gifts, events):
+def facts(run, tasks, sold, gifts, baked, events):
     lines = [
         f"{x.buyer.name} kauft {x.quantity} × {x.item} von {x.seller.name} für {price_text(x.sold_price, x.quantity)} in Takt {x.sold_takt}."
         for x in sold
     ] or ["Es kam kein Geschäft zustande."]
     lines += [f"{x.giver.name} schenkt {x.receiver.name} {x.quantity} × {x.item} in Takt {x.takt}." for x in gifts]
+    lines += [f"{x.baker.name} backt {x.quantity} × {x.item} in Takt {x.takt}." for x in baked]
     for item in dict.fromkeys(p.item.casefold() for p in run.prices.all()):
         own = [p for p in run.prices.all() if p.item.casefold() == item]
         first, last = own[0], own[-1]
@@ -224,7 +230,8 @@ def markdown(run):
     lines += ["", "## Agenten", ""]
     for agent in run.agents.all():
         model = f"{agent.get_provider_display()} {agent.model}".strip()
-        lines.append(f"- **{agent.name}**, {agent.role}, {model}. {agent.character}")
+        bakes = " Kann backen." if agent.can_bake else ""
+        lines.append(f"- **{agent.name}**, {agent.role}, {model}.{bakes} {agent.character}")
     lines += ["", "## Aufgaben", ""]
     for task in run.tasks.select_related("assignee"):
         limit = f", Grenze {euro(task.limit)} je Stück" if task.limit is not None else ""

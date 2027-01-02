@@ -2,9 +2,7 @@ import re
 
 from django import forms
 
-from .models import MAX_QUANTITY, Agent, Experiment, Provider, Task
-
-MONEY_WORDS = {"geld", "euro", "eur", "€", "startgeld", "bargeld"}
+from .models import MAX_QUANTITY, MONEY_WORDS, Agent, Experiment, Provider, Task
 
 
 class ItemsField(forms.CharField):
@@ -68,7 +66,7 @@ class AgentForm(forms.ModelForm):
         model = Agent
         fields = [
             "name", "emoji", "color", "role", "character", "provider", "model", "temperature",
-            "think", "effort", "recall_turns", "start_money", "start_items",
+            "think", "effort", "recall_turns", "start_money", "start_items", "can_bake",
         ]  # fmt: skip
         widgets = {
             "color": forms.TextInput(attrs={"type": "color"}),

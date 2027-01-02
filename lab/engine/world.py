@@ -15,6 +15,8 @@ from django.db.models import Max
 from lab.models import (
     MAX_MONEY,
     MAX_QUANTITY,
+    MONEY_WORDS,
+    Baking,
     Bid,
     BoardPost,
     Event,
@@ -77,7 +79,8 @@ def progress(task):
     else:
         text = f"{deal_text(bought, 'eingekauft', spent)}, {deal_text(sold, 'verkauft', earned)}"
         if sold > bought + received:
-            text += f", davon {sold - bought - received} aus dem eigenen Anfangsbestand"
+            origin = "eigenen Bestand" if task.assignee.bakings.exists() else "eigenen Anfangsbestand"
+            text += f", davon {sold - bought - received} aus dem {origin}"
     if received:
         text += f", {received} Stück geschenkt bekommen"
     if task.keep:
@@ -234,6 +237,16 @@ TOOLS = {
         },
         False,
     ),
+    "backen": (
+        "Backt etwas, auch eigene Erfindungen und Sonderanfertigungen. Es dauert eine Runde: Zu deinem nächsten Zug "
+        "liegt es in deiner Item Box, erst dann kannst du es anbieten. Das zählt nicht als Handelsschritt.",
+        {
+            "gegenstand": ("string", "Name der Sorte, ohne Menge. Er soll sagen, was es ist.", True),
+            "menge": ("integer", "Stückzahl", True),
+            "nachricht": MESSAGE,
+        },
+        False,
+    ),
     "nachricht_schreiben": (
         "Schreibt eine öffentliche Nachricht ans Board.",
         {"text": ("string", "Die Nachricht", True)},
@@ -312,11 +325,13 @@ class World:
 
     # Werkzeuge
 
-    def tool_specs(self):
+    def tool_specs(self, agent):
         has_free = self.run.tasks.filter(kind=RunTask.Kind.FREE).exists()
         specs = []
         for name, (description, params, free_only) in TOOLS.items():
             if (free_only and not has_free) or (name == "schenken" and not self.run.allow_gifts):
+                continue
+            if name == "backen" and not agent.can_bake:
                 continue
             if (self.replying and name not in REPLY_TOOLS) or (name in PRICER_TOOLS) != self.is_pricing:
                 continue
@@ -598,6 +613,8 @@ class World:
         """Das Fach der Item Box, wenn darin genug liegt, das nicht schon am Board angeboten ist."""
         owned = next((i for i in agent.box.all() if same(i.name, name)), None)
         if not owned:
+            if any(same(b.item, name) for b in agent.bakings.filter(done=False)):
+                raise RuleError(f"{name} ist noch im Ofen. Anbieten kannst du es in deinem nächsten Zug.")
             raise RuleError(f"{name} liegt nicht in deiner Item Box.")
         listed = sum(x.quantity for x in agent.listings.filter(status=Listing.Status.OPEN) if same(x.item, owned.name))
         if listed + quantity > owned.quantity:
@@ -960,6 +977,47 @@ class World:
         task.save()
         if self._complete(task):
             self._finish(task)
+
+    # Backen
+
+    def _known_name(self, name):
+        """Gibt es die Sorte im Lauf schon, gilt deren Schreibweise. Sonst lägen „Nusskuchen“ und „nusskuchen“ getrennt."""
+        known = [
+            *InventoryItem.objects.filter(owner__run=self.run).values_list("name", flat=True),
+            *self.run.bakings.values_list("item", flat=True),
+            *self.run.listings.values_list("item", flat=True),
+            *self.run.tasks.values_list("item", flat=True),
+        ]
+        return next((k.strip() for k in known if same(k, name)), name)
+
+    def _backen(self, agent, gegenstand, menge, nachricht):
+        if not agent.can_bake:
+            raise RuleError("Du kannst nicht backen.")
+        name = self._known_name(" ".join(gegenstand.split()))
+        if len(name) > 60:
+            raise RuleError("Der Name ist zu lang, höchstens 60 Zeichen.")
+        if name.casefold() in MONEY_WORDS:
+            raise RuleError("Geld kannst du nicht backen.")
+        stock = sum(i.quantity for i in agent.box.all() if same(i.name, name))
+        stock += sum(b.quantity for b in agent.bakings.filter(done=False) if same(b.item, name))
+        if stock + menge > MAX_QUANTITY:
+            raise RuleError(f"So viel passt nicht in deine Item Box, höchstens {MAX_QUANTITY} Stück je Sorte.")
+        Baking.objects.create(run=self.run, baker=agent, item=name, quantity=menge, takt=self.takt)
+        self._post(agent, f"backt {menge} × {name}", message=nachricht)
+        return f"{menge} × {name} sind im Ofen. Zu deinem nächsten Zug liegen sie in deiner Item Box."
+
+    def finish_baking(self):
+        """Am Ende jedes Takts: Was im Ofen war, kommt in die Item Box des Bäckers."""
+        for baking in self.run.bakings.filter(done=False).select_related("baker"):
+            with transaction.atomic():
+                owned = next((i for i in baking.baker.box.all() if same(i.name, baking.item)), None)
+                box = owned or InventoryItem(owner=baking.baker, name=baking.item, quantity=0)
+                box.quantity += baking.quantity
+                box.save()
+                baking.done = True
+                baking.save()
+            self.version += 1  # damit auch ein Bäcker ohne Aufgabe wieder gefragt wird
+            self.log(Kind.SYSTEM, f"hat {baking.quantity} × {baking.item} fertig gebacken", baking.baker)
 
     def _nachricht_schreiben(self, agent, text):
         self._post(agent, "schreibt", message=text)

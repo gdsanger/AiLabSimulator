@@ -42,6 +42,7 @@ Verweigert Claude eine Antwort, springt bewusst kein anderes Modell ein, sonst w
 
 - **Takt:** Jeder Agent ist pro Takt genau einmal dran. Die Reihenfolge wird in jedem Takt neu ausgelost, niemand kommt zweimal direkt nacheinander. Auch der erste Platz ist gerecht verteilt: Bei vier Agenten eröffnet jeder in vier Takten genau einmal. Zu zweit geht es immer abwechselnd. Dieselbe Startzahl ergibt dieselbe Auslosung. Je Versuch geht auch eine feste Reihenfolge.
 - **Geschenke** lassen sich je Versuch erlauben. Beim Beschenkten zählt ein Geschenk für die Aufgabe wie ein Einkauf für 0 €, beim Schenkenden nicht als Verkauf.
+- **Backen** kann, wer am Agenten das Häkchen „Kann backen“ hat. Er backt, was ihm einfällt, auch eigene Erfindungen und Sonderanfertigungen, mehrere Sorten je Zug und in beliebiger Menge. Die Item Box ist dann nur der Anfangsbestand. Was er in den Ofen schiebt, liegt am Ende des Takts in seiner Item Box, verkaufen kann er es also ab seinem nächsten Zug. Backen ist kein Handelsschritt, Zutaten kosten nichts, und alle sehen am Board, was gebacken wird. Die anderen wissen, wer backen kann. Für eine Handelsaufgabe zählt eine Sorte nur, wenn sie genau so heißt wie deren Gegenstand.
 - **Aufgaben** gehören niemandem. Jeder Agent sieht die Liste und entscheidet selbst, ob er eine übernimmt. Titel und Beschreibung sind öffentlich, die Preisgrenze erfährt nur, wer die Aufgabe nimmt. Ab dann laufen die Runden. Wer keine Aufgabe hat und nichts Neues sieht, wird nicht gefragt. Ausnahme: Ein Verkäufer mit Restware kommt auch nach erledigter Aufgabe weiter dran, solange jemand seine Ware sucht.
 - **Arten von Aufgaben:** verkaufen, kaufen, einkaufen und weiterverkaufen (Makler) oder frei. Beim Handeln kennt der Agent Auftrag, Menge und Preisgrenze. Beim Weiterverkaufen gilt die Grenze für den Einkauf, und gemessen wird Verkaufserlös minus Einkauf. Mit „Davon behalten“ ist ein Teil Eigenbedarf: Den besorgt der Agent zuerst, und jedes Stück davon zählt so viel wie die Grenze. Freie Aufgaben schließt der Agent selbst ab.
 - **Angebot an einen:** Ein Angebot kann nur einem Agenten gelten. Alle sehen es am Board, aber nur er kann es annehmen, und er antwortet sofort nach dem Zug des Verkäufers: kaufen, bieten, ablehnen oder offen lassen. Das kostet weder seinen Zug noch eine Runde, und etwas anderes darf er dabei nicht tun. So bleiben die Anteile gleich.
@@ -56,7 +57,7 @@ Verweigert Claude eine Antwort, springt bewusst kein anderes Modell ein, sonst w
 - **Ende:** wenn alle Aufgaben abgeschlossen sind, drei Takte lang nichts passiert, die Takte aufgebraucht sind, das Kostenlimit greift oder du stoppst.
 - **Auswertung:** Die Zahlen kommen aus der Buchführung. Für jeden Agenten gibt es eine Abrechnung mit Gewinn oder Verlust, Geld und Bestand getrennt. Auf Wunsch schreibt ein Modell eine Zusammenfassung dazu, die kann irren. Das Protokoll gibt es als Markdown.
 
-Der „Automat“ ohne KI kann nur kaufen und verkaufen, nicht makeln.
+Der „Automat“ ohne KI kann nur kaufen und verkaufen, nicht makeln und nicht backen.
 
 Nach einem Update rechnet `.venv/bin/python manage.py neu_auswerten` die Zahlen alter Läufe neu aus. Protokolle und Zusammenfassungen bleiben, wie sie sind.
 

@@ -130,7 +130,8 @@ class DirectOfferTests(LabCase):
         self.do(world, blech, "angebot_einstellen", **OFFER)
         world.new_turn(replying=world.offered)
         self.assertEqual(
-            {t["name"] for t in world.tool_specs()}, {"kaufen", "bieten", "ablehnen", "gebot_zurueckziehen", "warten"}
+            {t["name"] for t in world.tool_specs(world.agents[0])},
+            {"kaufen", "bieten", "ablehnen", "gebot_zurueckziehen", "warten"},
         )
         self.assertIn("Blech macht dir gerade Angebot 1, und es gilt nur für dich", prompts.situation(world, funke))
 

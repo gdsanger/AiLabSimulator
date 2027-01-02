@@ -8,6 +8,8 @@ from pgvector.django import VectorField
 # Grenzen, mit denen auch Summen über viele Agenten noch in die Datenbankfelder passen.
 MAX_QUANTITY = 100_000_000
 MAX_MONEY = 1_000_000_000
+# So darf keine Ware heißen, Geld führt der Simulator getrennt.
+MONEY_WORDS = {"geld", "euro", "eur", "€", "startgeld", "bargeld"}
 
 
 def money_field(label="", **kwargs):
@@ -53,6 +55,12 @@ class AgentBase(models.Model):
         default=0,
         validators=[MinValueValidator(0), MaxValueValidator(MAX_MONEY)],
         help_text="In Euro. Damit kann der Agent einkaufen.",
+    )
+    can_bake = models.BooleanField(
+        "Kann backen",
+        default=False,
+        help_text="Backt, was ihm einfällt, auch eigene Erfindungen und Sonderwünsche. Was er backt, liegt nach dem "
+        "Takt in seiner Item Box. Zutaten kosten nichts.",
     )
 
     class Meta:
@@ -395,6 +403,20 @@ class Gift(models.Model):
     quantity = models.PositiveIntegerField()
     takt = models.PositiveIntegerField()
     task = models.ForeignKey(RunTask, on_delete=models.SET_NULL, null=True, related_name="gifts")
+
+    class Meta:
+        ordering = ["id"]
+
+
+class Baking(models.Model):
+    """Was ein Bäcker in den Ofen geschoben hat. Am Ende des Takts kommt es in seine Item Box."""
+
+    run = models.ForeignKey(Run, on_delete=models.CASCADE, related_name="bakings")
+    baker = models.ForeignKey(RunAgent, on_delete=models.CASCADE, related_name="bakings")
+    item = models.CharField(max_length=60)
+    quantity = models.PositiveIntegerField()
+    takt = models.PositiveIntegerField()
+    done = models.BooleanField(default=False)
 
     class Meta:
         ordering = ["id"]

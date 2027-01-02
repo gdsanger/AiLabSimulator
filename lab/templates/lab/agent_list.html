@@ -8,7 +8,7 @@
     <h2>{{ agent.emoji }} {{ agent.name }}</h2>
     <p><strong>{{ agent.role }}</strong><br><span class="muted">{{ agent.get_provider_display }} {{ agent.model }}</span></p>
     <p>{{ agent.character }}</p>
-    <p class="muted">{{ agent.start_money|euro }}{% for name, quantity in agent.start_items.items %}, {{ quantity|amount }} × {{ name }}{% endfor %}</p>
+    <p class="muted">{{ agent.start_money|euro }}{% for name, quantity in agent.start_items.items %}, {{ quantity|amount }} × {{ name }}{% endfor %}{% if agent.can_bake %}, kann backen{% endif %}</p>
   </a>
 {% empty %}<p>Noch keine Agenten.</p>{% endfor %}
 </div>

@@ -13,6 +13,7 @@
     <p class="muted">{{ agent.role }}, {{ agent.model|default:agent.get_provider_display }}</p>
     {% if agent.is_pricer %}{% for price in prices %}<p{% if not forloop.first %} class="muted"{% endif %}>Takt {{ price.takt }}, {{ price.item }}: kaufen {{ price.buy_price|euro }}, verkaufen {{ price.sell_price|euro }}</p>{% empty %}<p class="muted">Noch keine Preise</p>{% endfor %}{% else %}
     <p class="box"><strong>{{ agent.money|euro }}</strong>{% for item in agent.box.all %}<span class="item">{{ item.quantity|amount }} × {{ item.name }}</span>{% endfor %}</p>
+    {% for baking in agent.bakings.all %}{% if not baking.done %}<p class="muted">Im Ofen: {{ baking.quantity|amount }} × {{ baking.item }}</p>{% endif %}{% endfor %}
     {% if agent.notes.all %}<details id="notes-{{ agent.pk }}"><summary>Gedächtnis: {{ agent.notes.all|length }} Zettel</summary>{% for note in agent.notes.all %}<blockquote><strong>{{ note.filename }}: {{ note.title }}</strong><br>{{ note.text|linebreaksbr }}</blockquote>{% endfor %}</details>{% else %}<p class="muted">Gedächtnis: leer</p>{% endif %}{% endif %}
   </section>
 {% endfor %}

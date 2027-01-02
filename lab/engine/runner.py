@@ -126,6 +126,7 @@ class Runner:
             run.save(update_fields=["takt"])
             acted = [self.turn(agent) for agent in self.order(takt)]
             acted.append(self.market())
+            world.finish_baking()
             world.expire_tasks()
             if not run.tasks.filter(status__in=open_states).exists():
                 done, total = run.tasks.filter(status=RunTask.Status.DONE).count(), run.tasks.count()
@@ -229,7 +230,7 @@ class Runner:
         view = prompts.market_situation(world) if world.is_pricing else prompts.situation(world, agent)
         messages = [{"role": "user", "text": view}]
         max_calls = max(self.run.max_calls, len(world.pricing) + 2) if world.is_pricing else self.run.max_calls
-        tools = world.tool_specs()
+        tools = world.tool_specs(agent)
         used, nudged = 0, False
         while used < max_calls and not world.turn_over:
             self.check_stop()
